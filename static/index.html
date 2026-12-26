@@ -88,7 +88,7 @@
         <span class="badge-pill">7-Day Zone History</span>
         <span class="badge-pill">Real-Time WebSocket Sync</span>
         <span class="badge-pill">6×6 to 100×100 Grids</span>
-        <span class="badge-pill">Left→Right &amp; Bottom→Top Words</span>
+        <span class="badge-pill">Left→Right &amp; Top→Bottom Words</span>
         <span id="dictBadge" class="badge-pill">Loading Dictionary...</span>
       </div>
     </div>
@@ -129,8 +129,21 @@
           </div>
         </div>
 
+        <div class="field">
+          <label for="turnTimerSelect">Turn Placement Timer <span class="label-hint">(Pauses in solo rooms &amp; during word claims)</span></label>
+          <select id="turnTimerSelect" class="select-input">
+            <option value="0">Off (Unlimited)</option>
+            <option value="15">15 seconds</option>
+            <option value="30">30 seconds</option>
+            <option value="45">45 seconds</option>
+            <option value="60" selected>60 seconds (Recommended)</option>
+            <option value="90">90 seconds</option>
+            <option value="120">120 seconds</option>
+          </select>
+        </div>
+
         <p class="rule-caption">
-          Place 1 A–Z letter per turn on any empty cell. Words score strictly Left → Right and Bottom → Top (no diagonals), claiming up to 1 newly completed word per placement.
+          Place 1 A–Z letter per turn on any empty cell. Words score strictly Left → Right and Top → Bottom using common English vocabulary (no proper nouns, names, or diagonals).
         </p>
 
         <button id="createRoomSubmit" type="submit" class="btn btn-primary">Create Room</button>
@@ -222,9 +235,14 @@
           </div>
         </div>
 
-        <div id="turnBanner" class="turn-pill">
-          <span class="turn-beacon" aria-hidden="true"></span>
-          <span id="turnBannerText">Turn: -</span>
+        <div class="turn-cluster">
+          <div id="turnBanner" class="turn-pill">
+            <span class="turn-beacon" aria-hidden="true"></span>
+            <span id="turnBannerText">Turn: -</span>
+          </div>
+          <div id="turnTimerPill" class="timer-pill hidden" aria-live="polite" title="Placement turn countdown">
+            <span id="turnTimerText">60s</span>
+          </div>
         </div>
 
         <div class="topbar-actions">
@@ -275,7 +293,7 @@
                 <span class="hud-tag">Word Selection</span>
                 <div id="hudTilePreview" class="hud-tile-preview"></div>
               </div>
-              <div id="hudStatusText" class="hud-status-text">Tap occupied letters in order along a row (L→R) or column (Bottom→Top).</div>
+              <div id="hudStatusText" class="hud-status-text">Tap occupied letters in order along a row (L→R) or column (Top→Bottom).</div>
             </div>
           </div>
 
@@ -506,7 +524,8 @@
             <li><strong>Two valid directions only:</strong> Horizontal <strong>Left → Right (+X)</strong> and Vertical <strong>Top → Bottom (−Y)</strong>.</li>
             <li><strong>Right → Left &amp; Bottom → Top are NOT valid:</strong> Horizontal words must read strictly Left → Right, and vertical words must read strictly downwards (e.g. row 5 down to row 8).</li>
             <li><strong>No diagonals &amp; no gaps:</strong> Every letter in the word must sit side-by-side continuously in one row or column.</li>
-            <li><strong>Dictionary &amp; length:</strong> Words must exist in ScribblePlay's <strong>172,823-word English dictionary</strong> and meet the room's minimum word length (default <strong>3 letters</strong>, configurable 2–10; max 24).</li>
+            <li><strong>Common English vocabulary only:</strong> Recognised personal names, proper nouns, places, and brands (such as <em>TOM, JOHN, BOB, PARIS</em>) are rejected using offline WordNet, while everyday words also used as names (<em>MARK, BILL, ROSE, HOPE, GRACE, WILL, MAY</em>) remain claimable.</li>
+            <li><strong>Dictionary &amp; length:</strong> Words must exist in ScribblePlay's <strong>English WordNet-filtered dictionary</strong> and meet the room's minimum word length (default <strong>3 letters</strong>, configurable 2–10; max 24).</li>
           </ul>
           <div class="manual-example-grid cols-2">
             <div class="manual-mini-card good">
@@ -553,7 +572,7 @@
           </p>
           <ol class="manual-steps-list">
             <li><span class="step-num">1</span><div><strong>Select the letters:</strong> Switch to <strong>Select Word</strong> and tap occupied cells in reading order (Left → Right or Top → Bottom; tap again to deselect).</div></li>
-            <li><span class="step-num">2</span><div><strong>Dictionary check:</strong> Click <strong>Validate Word</strong>. The server verifies the combined letters form an exact word in the dictionary and haven't already been claimed.</div></li>
+            <li><span class="step-num">2</span><div><strong>Dictionary &amp; definition check:</strong> Click <strong>Validate Word</strong>. The server verifies common vocabulary membership (no proper nouns) and shows its offline WordNet <strong>part of speech</strong> and <strong>definition</strong> (or <em>"Definition unavailable"</em> if unlisted).</div></li>
             <li><span class="step-num">3</span><div><strong>Geometry &amp; continuity check:</strong> The server verifies all cells are occupied, continuous without gaps, in strict Left→Right or Top→Bottom order, and meet minimum length.</div></li>
             <li><span class="step-num">4</span><div><strong>Unlock Claim Word:</strong> If all checks pass, the floating preview turns green and reveals the <strong>Claim Word</strong> button with exact points.</div></li>
             <li><span class="step-num">5</span><div><strong>Award points &amp; advance turn:</strong> Click <strong>Claim Word</strong> — your score updates live for every player and the turn passes to the next player.</div></li>
@@ -595,8 +614,8 @@
               <p>Play instantly with zero signups or passwords. Hosting creates a unique 6-character invite code (plus QR link). Friends join via <strong>Join a Room</strong> or the invite URL.</p>
             </div>
             <div class="manual-mini-card neutral">
-              <strong>Turn Order &amp; Presence</strong>
-              <p>Turns cycle cleanly through players in lobby order. Green dots in the Live Scoreboard show who is connected; the active player row highlights in blue, and disconnected turns are skipped or can be passed by the host.</p>
+              <strong>Turn Order, Presence &amp; Placement Timer</strong>
+              <p>Turns cycle in lobby order. When configured, the countdown applies strictly to letter placement — it pauses automatically in solo rooms (&lt;2 connected players) and stops while claiming a completed word. Timeouts pass the turn with zero point penalty.</p>
             </div>
             <div class="manual-mini-card neutral">
               <strong>Live Sync &amp; Reconnection</strong>

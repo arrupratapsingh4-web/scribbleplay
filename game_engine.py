@@ -14,7 +14,7 @@ Rules implemented:
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import re
 from typing import Any
 
@@ -40,8 +40,20 @@ PLAYER_COLORS = [
 ]
 
 
-def _utc_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+def _utc_iso(dt: datetime | None = None) -> str:
+    return (dt or datetime.now(timezone.utc)).isoformat(timespec="milliseconds")
+
+
+def _parse_utc_dt(raw: str | None) -> datetime | None:
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except ValueError:
+        return None
 
 
 def col_label(col_idx: int) -> str:
@@ -110,8 +122,232 @@ def create_game_state(
         "move_history": [],
         "processed_client_move_ids": [],
         "rules": rcfg.to_dict(),
+        "turn_timer": {
+            "enabled": int(getattr(rcfg, "turn_timer_seconds", 0) or 0) > 0,
+            "duration_seconds": max(0, int(getattr(rcfg, "turn_timer_seconds", 0) or 0)),
+            "status": "idle" if int(getattr(rcfg, "turn_timer_seconds", 0) or 0) > 0 else "disabled",
+            "pause_reason": "",
+            "remaining_seconds": float(max(0, int(getattr(rcfg, "turn_timer_seconds", 0) or 0))),
+            "deadline_utc": None,
+            "server_now_utc": _utc_iso(),
+        },
         "winner_ids": [],
         "ended_reason": "",
+    }
+
+
+def _connected_player_count(room: dict[str, Any]) -> int:
+    return sum(1 for p in room.get("players", []) if p.get("connected"))
+
+
+def sync_turn_timer(
+    room: dict[str, Any],
+    now_utc: datetime | None = None,
+    reset_for_new_turn: bool = False,
+) -> dict[str, Any]:
+    """Keep server-authoritative placement turn timer in sync with room/claim/connection state."""
+    game = room["game"]
+    rules = game.get("rules") or {}
+    duration = max(0, int(rules.get("turn_timer_seconds", 0) or 0))
+    now = (now_utc or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    timer = game.setdefault(
+        "turn_timer",
+        {
+            "enabled": duration > 0,
+            "duration_seconds": duration,
+            "status": "disabled" if duration <= 0 else "paused_solo",
+            "pause_reason": "" if duration <= 0 else "solo_room",
+            "remaining_seconds": float(duration),
+            "deadline_utc": None,
+            "server_now_utc": _utc_iso(now),
+        },
+    )
+
+    if duration <= 0:
+        timer.update(
+            {
+                "enabled": False,
+                "duration_seconds": 0,
+                "status": "disabled",
+                "pause_reason": "",
+                "remaining_seconds": 0.0,
+                "deadline_utc": None,
+                "server_now_utc": _utc_iso(now),
+            }
+        )
+        return timer
+
+    timer["enabled"] = True
+    timer["duration_seconds"] = duration
+
+    if room.get("status") != "playing":
+        timer.update(
+            {
+                "status": "stopped",
+                "pause_reason": str(room.get("status") or "idle"),
+                "remaining_seconds": 0.0,
+                "deadline_utc": None,
+                "server_now_utc": _utc_iso(now),
+            }
+        )
+        return timer
+
+    # Timer applies ONLY to letter placement; stop placement countdown during pending word claims.
+    if game.get("pending_claim") is not None:
+        timer.update(
+            {
+                "status": "paused_claim",
+                "pause_reason": "pending_claim",
+                "remaining_seconds": float(duration),
+                "deadline_utc": None,
+                "server_now_utc": _utc_iso(now),
+            }
+        )
+        return timer
+
+    if reset_for_new_turn:
+        timer["remaining_seconds"] = float(duration)
+        timer["deadline_utc"] = None
+
+    # Pause timer when fewer than two players are connected (solo room).
+    if _connected_player_count(room) < 2:
+        if timer.get("status") == "running" and timer.get("deadline_utc"):
+            dl = _parse_utc_dt(timer.get("deadline_utc"))
+            if dl is not None:
+                timer["remaining_seconds"] = round(max(0.0, (dl - now).total_seconds()), 3)
+        elif float(timer.get("remaining_seconds") or 0) <= 0:
+            timer["remaining_seconds"] = float(duration)
+        timer.update(
+            {
+                "status": "paused_solo",
+                "pause_reason": "solo_room",
+                "deadline_utc": None,
+                "server_now_utc": _utc_iso(now),
+            }
+        )
+        return timer
+
+    # Active multiplayer placement: resume or run countdown.
+    if timer.get("status") != "running" or not timer.get("deadline_utc"):
+        rem = float(timer.get("remaining_seconds") or 0)
+        if rem <= 0:
+            rem = float(duration)
+        dl = now + timedelta(seconds=rem)
+        timer["remaining_seconds"] = round(rem, 3)
+        timer["deadline_utc"] = _utc_iso(dl)
+        timer["status"] = "running"
+        timer["pause_reason"] = ""
+    else:
+        dl = _parse_utc_dt(timer.get("deadline_utc"))
+        if dl is not None:
+            timer["remaining_seconds"] = round(max(0.0, (dl - now).total_seconds()), 3)
+    timer["server_now_utc"] = _utc_iso(now)
+    return timer
+
+
+def get_turn_timer_snapshot(room: dict[str, Any], now_utc: datetime | None = None) -> dict[str, Any]:
+    """Return a clean client-facing turn-timer payload without mutating room state."""
+    game = room.get("game") or {}
+    rules = game.get("rules") or room.get("rules") or {}
+    duration = max(0, int(rules.get("turn_timer_seconds", 0) or 0))
+    now = (now_utc or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    raw = game.get("turn_timer")
+    if not isinstance(raw, dict) or duration <= 0:
+        return {
+            "enabled": False,
+            "duration_seconds": 0,
+            "status": "disabled",
+            "pause_reason": "",
+            "remaining_seconds": 0.0,
+            "deadline_utc": None,
+            "server_now_utc": _utc_iso(now),
+        }
+
+    rem = float(raw.get("remaining_seconds") or 0)
+    if raw.get("status") == "running" and raw.get("deadline_utc"):
+        dl = _parse_utc_dt(raw.get("deadline_utc"))
+        if dl is not None:
+            rem = round(max(0.0, (dl - now).total_seconds()), 3)
+    return {
+        "enabled": bool(raw.get("enabled", duration > 0)),
+        "duration_seconds": duration,
+        "status": str(raw.get("status") or "idle"),
+        "pause_reason": str(raw.get("pause_reason") or ""),
+        "remaining_seconds": round(rem, 3),
+        "deadline_utc": raw.get("deadline_utc"),
+        "server_now_utc": _utc_iso(now),
+    }
+
+
+def check_and_expire_turn_timer(
+    room: dict[str, Any],
+    now_utc: datetime | None = None,
+) -> tuple[bool, dict[str, Any] | None]:
+    """If an active multiplayer placement countdown expired, pass turn cleanly (Option A: no point penalty)."""
+    now = (now_utc or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    if room.get("status") != "playing":
+        return False, None
+    game = room["game"]
+    if game.get("pending_claim") is not None:
+        sync_turn_timer(room, now_utc=now)
+        return False, None
+
+    timer = sync_turn_timer(room, now_utc=now)
+    if not timer.get("enabled") or timer.get("status") != "running" or not timer.get("deadline_utc"):
+        return False, None
+
+    dl = _parse_utc_dt(timer.get("deadline_utc"))
+    if dl is None or now < dl:
+        return False, None
+
+    # Option A: no point penalty, record timeout event, pass turn, notify all, start next countdown.
+    timed_out_id = str(game.get("current_turn_player_id") or "")
+    timed_out_player = next((p for p in room["players"] if p["player_id"] == timed_out_id), None)
+    timed_out_name = timed_out_player["name"] if timed_out_player else "Player"
+    timed_out_color = timed_out_player["color"] if timed_out_player else "#94a3b8"
+    duration = int(timer.get("duration_seconds") or 0)
+
+    game["moves_count"] = int(game.get("moves_count", 0)) + 1
+    timeout_rec = {
+        "move_number": game["moves_count"],
+        "turn_number": int(game.get("turn_number", 1)),
+        "player_id": timed_out_id,
+        "player_name": timed_out_name,
+        "player_color": timed_out_color,
+        "row": -1,
+        "col": -1,
+        "coord": "--",
+        "letter": "TIME",
+        "claimed_word": None,
+        "points": 0,
+        "timeout": True,
+        "duration_seconds": duration,
+        "message": f"Timed out ({duration}s) — turn passed",
+        "timestamp": _utc_iso(now),
+    }
+    game["move_history"].append(timeout_rec)
+
+    ended = _check_and_apply_game_end(room)
+    if not ended:
+        advance_turn(room)
+        sync_turn_timer(room, now_utc=now, reset_for_new_turn=True)
+    else:
+        sync_turn_timer(room, now_utc=now)
+
+    next_id = str(game.get("current_turn_player_id") or "")
+    next_player = next((p for p in room["players"] if p["player_id"] == next_id), None)
+    next_name = next_player["name"] if next_player else "Next player"
+
+    return True, {
+        "kind": "turn_timeout",
+        "player_id": timed_out_id,
+        "player_name": timed_out_name,
+        "next_player_id": next_id,
+        "next_player_name": next_name,
+        "duration_seconds": duration,
+        "move": timeout_rec,
+        "ended": ended,
+        "message": f"{timed_out_name}'s turn timed out ({duration}s) — turn passed to {next_name}.",
     }
 
 
@@ -169,6 +405,7 @@ def find_newly_completed_words(
     min_word_length: int = 3,
     max_word_length: int = 24,
     claimed_coords: set[tuple[int, int]] | None = None,
+    allow_proper_nouns: bool = False,
 ) -> list[dict[str, Any]]:
     """Detect all valid contiguous word fragments newly completed by placing a letter at (row, col).
 
@@ -188,7 +425,11 @@ def find_newly_completed_words(
         max_end = min(c_right, start_c + max_word_length - 1)
         for end_c in range(min_end, max_end + 1):
             word = row_str[start_c : end_c + 1]
-            if not dictionary.is_valid_word(word, min_length=min_word_length):
+            if not dictionary.is_valid_word(
+                word,
+                min_length=min_word_length,
+                allow_proper_nouns=allow_proper_nouns,
+            ):
                 continue
             if any((row, cc) in owned for cc in range(start_c, end_c + 1)):
                 continue
@@ -196,6 +437,7 @@ def find_newly_completed_words(
             if sig in claimed or sig in seen_sigs:
                 continue
             seen_sigs.add(sig)
+            info = dictionary.lookup_info(word)
             candidates.append(
                 {
                     "instance_id": sig,
@@ -206,6 +448,8 @@ def find_newly_completed_words(
                     "direction_label": "Left → Right",
                     "coord_range": f"{coord_label(row, start_c)} → {coord_label(row, end_c)}",
                     "cells": [[row, c] for c in range(start_c, end_c + 1)],
+                    "part_of_speech": info["part_of_speech"],
+                    "definition": info["definition"],
                 }
             )
 
@@ -216,7 +460,11 @@ def find_newly_completed_words(
         max_end = min(r_bottom, start_r + max_word_length - 1)
         for end_r in range(min_end, max_end + 1):
             word = "".join(board[rr][col] for rr in range(start_r, end_r + 1))
-            if not dictionary.is_valid_word(word, min_length=min_word_length):
+            if not dictionary.is_valid_word(
+                word,
+                min_length=min_word_length,
+                allow_proper_nouns=allow_proper_nouns,
+            ):
                 continue
             if any((rr, col) in owned for rr in range(start_r, end_r + 1)):
                 continue
@@ -224,6 +472,7 @@ def find_newly_completed_words(
             if sig in claimed or sig in seen_sigs:
                 continue
             seen_sigs.add(sig)
+            info = dictionary.lookup_info(word)
             candidates.append(
                 {
                     "instance_id": sig,
@@ -234,6 +483,8 @@ def find_newly_completed_words(
                     "direction_label": "Top → Bottom",
                     "coord_range": f"{coord_label(start_r, col)} → {coord_label(end_r, col)}",
                     "cells": [[rr, col] for rr in range(start_r, end_r + 1)],
+                    "part_of_speech": info["part_of_speech"],
+                    "definition": info["definition"],
                 }
             )
 
@@ -386,6 +637,7 @@ def place_letter(
     rules = game.get("rules") or {}
     min_len = int(rules.get("min_word_length", 3))
     max_len = int(rules.get("max_word_length", 24))
+    allow_proper = bool(rules.get("allow_proper_nouns", False))
     candidates = find_newly_completed_words(
         board=game["board"],
         row=r,
@@ -395,6 +647,7 @@ def place_letter(
         min_word_length=min_len,
         max_word_length=max_len,
         claimed_coords=_get_claimed_coords_set(game),
+        allow_proper_nouns=allow_proper,
     )
 
     if candidates:
@@ -405,6 +658,7 @@ def place_letter(
             "placed": {"row": r, "col": c, "coord": coord_label(r, c), "letter": ch},
             "candidates": candidates,
         }
+        sync_turn_timer(room)
         return True, f"Placed {ch} at {coord_label(r, c)}. Choose a word to claim.", {
             "move": move_rec,
             "pending_claim": game["pending_claim"],
@@ -413,6 +667,9 @@ def place_letter(
     ended = _check_and_apply_game_end(room)
     if not ended:
         advance_turn(room)
+        sync_turn_timer(room, reset_for_new_turn=True)
+    else:
+        sync_turn_timer(room)
     return True, f"Placed {ch} at {coord_label(r, c)}.", {
         "move": move_rec,
         "pending_claim": None,
@@ -446,6 +703,9 @@ def claim_word(
         ended = _check_and_apply_game_end(room)
         if not ended:
             advance_turn(room)
+            sync_turn_timer(room, reset_for_new_turn=True)
+        else:
+            sync_turn_timer(room)
         return True, "Skipped word claim for this turn.", {"claimed": None, "ended": ended}
 
     chosen = next((c for c in pending.get("candidates", []) if c["instance_id"] == instance_id), None)
@@ -487,6 +747,8 @@ def claim_word(
         "direction_label": chosen["direction_label"],
         "coord_range": chosen["coord_range"],
         "cells": chosen["cells"],
+        "part_of_speech": chosen.get("part_of_speech", ""),
+        "definition": chosen.get("definition", "Definition unavailable"),
         "player_id": player_id,
         "player_name": player["name"],
         "player_color": player["color"],
@@ -503,6 +765,9 @@ def claim_word(
     ended = _check_and_apply_game_end(room)
     if not ended:
         advance_turn(room)
+        sync_turn_timer(room, reset_for_new_turn=True)
+    else:
+        sync_turn_timer(room)
     return True, f"{player['name']} claimed {chosen['word']} (+{points} pts)!", {
         "claimed": claim_rec,
         "ended": ended,
@@ -632,8 +897,15 @@ def validate_manual_selection(
 
     sig = f"{cell_seq_key}:{word}"
 
-    # 4. Dictionary validation
-    if not dictionary.is_valid_word(word, min_length=min_len):
+    # 4. Dictionary & proper-noun validation
+    allow_proper = bool(rules.get("allow_proper_nouns", False))
+    if not dictionary.is_valid_word(word, min_length=min_len, allow_proper_nouns=allow_proper):
+        if not allow_proper and dictionary.contains_raw(word) and dictionary.is_proper_noun_or_name(word):
+            return False, "Proper nouns, personal names, places, and brands are not allowed.", {
+                "reason": "proper_noun_rejected",
+                "word": word,
+                "cells": normalized_cells,
+            }
         return False, "Not a valid dictionary word.", {
             "reason": "invalid_dictionary_word",
             "word": word,
@@ -656,6 +928,7 @@ def validate_manual_selection(
             "claimed_cells": overlapping,
         }
 
+    info = dictionary.lookup_info(word)
     points = len(word) * int(rules.get("points_per_letter", 1))
     return True, f"{word} is a valid {len(word)}-letter word (+{points} pts).", {
         "ok": True,
@@ -668,6 +941,8 @@ def validate_manual_selection(
         "direction_label": direction_label,
         "coord_range": coord_range,
         "cells": normalized_cells,
+        "part_of_speech": info["part_of_speech"],
+        "definition": info["definition"],
     }
 
 
@@ -708,6 +983,8 @@ def claim_manual_word(
         "direction_label": res["direction_label"],
         "coord_range": res["coord_range"],
         "cells": res["cells"],
+        "part_of_speech": res.get("part_of_speech", ""),
+        "definition": res.get("definition", "Definition unavailable"),
         "player_id": player_id,
         "player_name": player["name"],
         "player_color": player["color"],
@@ -739,6 +1016,9 @@ def claim_manual_word(
     ended = _check_and_apply_game_end(room)
     if not ended:
         advance_turn(room)
+        sync_turn_timer(room, reset_for_new_turn=True)
+    else:
+        sync_turn_timer(room)
     return True, f"{player['name']} manually claimed {res['word']} (+{points} pts)!", {
         "claimed": claim_rec,
         "ended": ended,

@@ -19,6 +19,7 @@ STATIC_DIR = BASE_DIR / "static"
 DB_PATH = Path(os.environ.get("SCRIBBLE_DB_PATH", str(DATA_DIR / "scribble.db")))
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 DICTIONARY_PATH = Path(os.environ.get("SCRIBBLE_DICT_PATH", str(DATA_DIR / "dictionary.txt")))
+NLTK_DATA_DIR = Path(os.environ.get("SCRIBBLE_NLTK_DATA_DIR", str(DATA_DIR / "nltk_data")))
 
 HOST = os.environ.get("SCRIBBLE_HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT") or os.environ.get("SCRIBBLE_PORT", "8050"))
@@ -74,6 +75,10 @@ ALLOW_PROPER_NOUNS = os.environ.get("SCRIBBLE_ALLOW_PROPER_NOUNS", "0") in {"1",
 ALLOW_ABBREVIATIONS = os.environ.get("SCRIBBLE_ALLOW_ABBREVIATIONS", "0") in {"1", "true", "yes"}
 ALLOW_SLANG = os.environ.get("SCRIBBLE_ALLOW_SLANG", "0") in {"1", "true", "yes"}
 END_CONDITION = os.environ.get("SCRIBBLE_END_CONDITION", "manual_or_board_full")
+DEFAULT_TURN_TIMER_SECONDS = int(os.environ.get("SCRIBBLE_TURN_TIMER_SECONDS", "60"))
+TURN_TIMER_PRESETS = [0, 15, 30, 45, 60, 90, 120]
+MIN_TURN_TIMER_SECONDS = 5
+MAX_TURN_TIMER_SECONDS = 300
 _max_moves_raw = os.environ.get("SCRIBBLE_MAX_MOVES", "").strip()
 DEFAULT_MAX_MOVES: int | None = int(_max_moves_raw) if _max_moves_raw.isdigit() else None
 
@@ -88,6 +93,7 @@ class GameRulesConfig:
     allow_slang: bool = ALLOW_SLANG
     end_condition: str = END_CONDITION
     max_moves: int | None = DEFAULT_MAX_MOVES
+    turn_timer_seconds: int = DEFAULT_TURN_TIMER_SECONDS
     directions: tuple[str, str] = ("horizontal_ltr", "vertical_ttb")
     diagonal_allowed: bool = False
     points_per_letter: int = 1

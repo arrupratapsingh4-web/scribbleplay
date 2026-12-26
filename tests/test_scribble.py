@@ -970,6 +970,183 @@ def test_direction_matrix_and_reproduce_one_e6_to_e4_rejected(eng_dict: WordDict
         asyncio.run(_ws_checks())
 
 
+def test_wordnet_proper_noun_filter_and_definitions(eng_dict: WordDictionary) -> None:
+    """Reject personal names/places/brands via offline WordNet while preserving common vocab + POS/definitions."""
+    # Rejected personal names, places, and proper nouns that appear in raw enable1.txt
+    for bad_in_dict in ["TOM", "JOHN", "BOB", "BEN", "MAYA", "PARIS", "APOLLO", "CAESAR", "BOSTON", "ALASKA"]:
+        assert eng_dict.contains_raw(bad_in_dict), f"Expected {bad_in_dict} in raw dictionary"
+        assert eng_dict.is_proper_noun_or_name(bad_in_dict)
+        assert not eng_dict.is_valid_word(bad_in_dict), f"Expected proper noun {bad_in_dict} to be rejected"
+
+    # Additional personal names, places, and brands must also be classified as proper nouns and rejected
+    for bad_extra in ["DAVID", "SARAH", "ALICE", "INDIA", "LONDON", "GOOGLE"]:
+        assert eng_dict.is_proper_noun_or_name(bad_extra)
+        assert not eng_dict.is_valid_word(bad_extra)
+
+    # Preserved everyday common words (also usable as names)
+    for good_word in ["MARK", "BILL", "ROSE", "HOPE", "GRACE", "WILL", "MAY"]:
+        assert eng_dict.is_valid_word(good_word), f"Expected common word {good_word} to remain valid"
+        info = eng_dict.lookup_info(good_word)
+        assert info["part_of_speech"] in {"noun", "verb", "adjective", "adverb"}
+        assert info["definition"] and info["definition"] != "Definition unavailable"
+
+    # Words with no WordNet entry return explicit fallback
+    unlisted = eng_dict.lookup_info("THE")
+    assert unlisted["definition"] == "Definition unavailable"
+
+    # Board enforcement: TOM is neither auto-detected nor manually claimable, while MARK is valid with POS + definition
+    rm, room, p1, p2 = _make_room_playing(10, eng_dict)
+    code = room["code"]
+    for r, c, ch in [(0, 0, "T"), (0, 1, "O"), (0, 2, "M")]:
+        pid = room["game"]["current_turn_player_id"]
+        ok, _, d, _ = rm.place_letter(code, pid, r, c, ch)
+        assert ok and d["pending_claim"] is None
+
+    pid_cur = room["game"]["current_turn_player_id"]
+    ok_tom, msg_tom, res_tom = rm.validate_manual_word(code, pid_cur, [[0, 0], [0, 1], [0, 2]])
+    assert not ok_tom and res_tom.get("reason") == "proper_noun_rejected" and "Proper nouns" in msg_tom
+    assert not rm.claim_manual_word(code, pid_cur, [[0, 0], [0, 1], [0, 2]])[0]
+
+    # Form MARK at row 2, cols 0..3 -> must detect and claim with POS + definition
+    for r, c, ch in [(2, 0, "M"), (2, 1, "A"), (2, 2, "R")]:
+        pid = room["game"]["current_turn_player_id"]
+        ok, _, d, _ = rm.place_letter(code, pid, r, c, ch)
+        assert ok
+        if d["pending_claim"] is not None:
+            rm.claim_word(code, pid, "__SKIP__")
+    pid_k = room["game"]["current_turn_player_id"]
+    ok_m, _, d_m, _ = rm.place_letter(code, pid_k, 2, 3, "K")
+    assert ok_m and d_m["pending_claim"] is not None
+    mark_cand = next(c for c in d_m["pending_claim"]["candidates"] if c["word"] == "MARK")
+    assert mark_cand["part_of_speech"]
+    assert mark_cand["definition"] and mark_cand["definition"] != "Definition unavailable"
+    ok_cm, _, res_cm, _ = rm.claim_word(code, pid_k, mark_cand["instance_id"])
+    assert ok_cm and res_cm["claimed"]["part_of_speech"] and res_cm["claimed"]["definition"] != "Definition unavailable"
+
+    # Also test offline GET /api/words/{word}
+    tmp = tempfile.mkdtemp(prefix="scribble_words_api_")
+    with _ServerRunner(tmp, port=8065) as env:
+        base = f"http://127.0.0.1:{env.port}"
+        with urllib.request.urlopen(f"{base}/api/words/ROSE", timeout=5) as resp:
+            rose_payload = json.loads(resp.read().decode("utf-8"))
+        assert rose_payload["valid"] is True and rose_payload["part_of_speech"] == "noun"
+        with urllib.request.urlopen(f"{base}/api/words/TOM", timeout=5) as resp:
+            tom_payload = json.loads(resp.read().decode("utf-8"))
+        assert tom_payload["valid"] is False and tom_payload["proper_noun"] is True
+        with urllib.request.urlopen(f"{base}/api/words/THE", timeout=5) as resp:
+            the_payload = json.loads(resp.read().decode("utf-8"))
+        assert the_payload["definition"] == "Definition unavailable"
+
+
+def test_turn_timer_solo_pause_claim_pause_and_timeout_pass(eng_dict: WordDictionary) -> None:
+    """Verify solo pause/resume, claim-phase timer stop, and Option A expiration mechanics."""
+    from datetime import datetime, timedelta, timezone
+
+    tmp = tempfile.mkdtemp(prefix="scribble_timer_")
+    rm = RoomManager(db_path=Path(tmp) / "timer.db", dictionary=eng_dict)
+    room, host = rm.create_room("Host", board_size=10, turn_timer_seconds=30)
+    code = room["code"]
+    rm.set_player_connected(code, host["player_id"], True)
+    ok_s, _, _ = rm.start_game(code, host["player_id"])
+    assert ok_s
+
+    # 1. Solo room (< 2 connected players) -> timer is paused_solo and never expires
+    assert room["game"]["turn_timer"]["status"] == "paused_solo"
+    t0 = datetime.now(timezone.utc)
+    expired_solo, _ = ge.check_and_expire_turn_timer(room, now_utc=t0 + timedelta(seconds=120))
+    assert not expired_solo
+    assert room["game"]["current_turn_player_id"] == host["player_id"]
+
+    # 2. Second player joins & connects -> timer becomes running!
+    # Reopen lobby test cleanly for joining before start, then test disconnect -> pause & reconnect -> resume
+    room2, p1 = rm.create_room("Alice", board_size=10, turn_timer_seconds=30)
+    c2 = room2["code"]
+    ok_j, _, d_j = rm.join_room(c2, "Bob")
+    assert ok_j
+    p2 = d_j["player"]
+    rm.set_player_connected(c2, p1["player_id"], True)
+    rm.set_player_connected(c2, p2["player_id"], True)
+    assert rm.start_game(c2, p1["player_id"])[0]
+    assert room2["game"]["turn_timer"]["status"] == "running"
+
+    # Disconnect Bob (< 2 connected) -> pauses solo & freezes remaining time
+    t_mid = datetime.now(timezone.utc) + timedelta(seconds=10)
+    ge.sync_turn_timer(room2, now_utc=t_mid)
+    rm.set_player_connected(c2, p2["player_id"], False)
+    assert room2["game"]["turn_timer"]["status"] == "paused_solo"
+    frozen_rem = room2["game"]["turn_timer"]["remaining_seconds"]
+    assert 15.0 <= frozen_rem <= 30.0
+
+    # Bob reconnects -> resumes running countdown
+    rm.set_player_connected(c2, p2["player_id"], True)
+    assert room2["game"]["turn_timer"]["status"] == "running"
+
+    # 3. Placing a letter creating pending_claim STOPS placement countdown (no claim timer)
+    assert rm.place_letter(c2, p1["player_id"], 0, 0, "T")[0]
+    assert rm.place_letter(c2, p2["player_id"], 0, 1, "E")[0]
+    ok_a, _, d_a, _ = rm.place_letter(c2, p1["player_id"], 0, 2, "A")
+    assert ok_a and d_a["pending_claim"] is not None
+    assert room2["game"]["turn_timer"]["status"] == "paused_claim"
+    assert room2["game"]["turn_timer"]["deadline_utc"] is None
+    # Advancing clock far ahead must NOT expire while pending_claim is open
+    expired_claim, _ = ge.check_and_expire_turn_timer(room2, now_utc=datetime.now(timezone.utc) + timedelta(seconds=120))
+    assert not expired_claim
+
+    # Claiming TEA advances turn to Bob & starts fresh full countdown (~30s)
+    tea_id = next(c["instance_id"] for c in d_a["pending_claim"]["candidates"] if c["word"] == "TEA")
+    assert rm.claim_word(c2, p1["player_id"], tea_id)[0]
+    assert room2["game"]["current_turn_player_id"] == p2["player_id"]
+    assert room2["game"]["turn_timer"]["status"] == "running"
+    assert room2["game"]["turn_timer"]["remaining_seconds"] >= 28.0
+
+    # 4. Option A timeout expiration on Bob: no point penalty, timeout event in move_history, turn passed to Alice
+    p2["score"] = 5
+    future = datetime.now(timezone.utc) + timedelta(seconds=35)
+    expired_list = rm.process_turn_timers(now_utc=future)
+    assert len(expired_list) == 1
+    exp_code, exp_room, exp_ev = expired_list[0]
+    assert exp_code == c2
+    assert exp_ev["kind"] == "turn_timeout"
+    assert exp_ev["player_id"] == p2["player_id"]
+    assert exp_ev["next_player_id"] == p1["player_id"]
+    assert p2["score"] == 5  # Zero point penalty
+    assert exp_room["game"]["current_turn_player_id"] == p1["player_id"]
+    assert exp_room["game"]["move_history"][-1]["timeout"] is True
+    assert exp_room["game"]["turn_timer"]["status"] == "running"
+
+
+def test_turn_timer_live_websocket_expiration() -> None:
+    """Verify server background ticker passes turn and notifies all WebSocket clients on expiration."""
+    tmp = tempfile.mkdtemp(prefix="scribble_ws_timer_")
+    with _ServerRunner(tmp, port=8066) as env:
+        base = f"http://127.0.0.1:{env.port}"
+        ws_base = f"ws://127.0.0.1:{env.port}"
+        st, created = _http_post(f"{base}/api/rooms", {"player_name": "Arru", "board_size": 10, "turn_timer_seconds": 2})
+        assert st == 200
+        code = created["code"]
+        hid, htok = created["player_id"], created["player_token"]
+        _, joined = _http_post(f"{base}/api/rooms/join", {"code": code, "player_name": "Maya"})
+        gid, gtok = joined["player_id"], joined["player_token"]
+
+        async def _run() -> None:
+            async with websockets.connect(f"{ws_base}/ws/{code}?player_id={hid}&token={htok}") as ws1, websockets.connect(f"{ws_base}/ws/{code}?player_id={gid}&token={gtok}") as ws2:
+                await _recv_until(ws1, lambda m: m.get("type") == "room_state" and sum(1 for p in m["room"]["players"] if p["connected"]) == 2)
+                await ws1.send(json.dumps({"action": "start_game"}))
+                started = await _recv_until(ws1, lambda m: m.get("type") == "room_state" and m["room"]["status"] == "playing")
+                assert started["room"]["game"]["turn_timer"]["status"] == "running"
+                assert started["room"]["game"]["current_turn_player_id"] == hid
+
+                # Wait naturally for server background ticker to fire Option A timeout (~2s)
+                ev1 = await _recv_until(ws1, lambda m: (m.get("event") or {}).get("kind") == "turn_timeout", timeout=6.0)
+                ev2 = await _recv_until(ws2, lambda m: (m.get("event") or {}).get("kind") == "turn_timeout", timeout=6.0)
+                assert ev1["room"]["game"]["current_turn_player_id"] == gid
+                assert ev2["room"]["game"]["current_turn_player_id"] == gid
+                assert ev1["room"]["players"][0]["score"] == 0
+                assert ev1["room"]["game"]["move_history"][-1]["timeout"] is True
+
+        asyncio.run(_run())
+
+
 
 
 

@@ -20,8 +20,10 @@ from config import (
     DEFAULT_BOARD_SIZE,
     DEFAULT_MAX_MOVES,
     DEFAULT_MIN_WORD_LENGTH,
+    DEFAULT_TURN_TIMER_SECONDS,
     END_CONDITION,
     GameRulesConfig,
+    MAX_TURN_TIMER_SECONDS,
     MAX_WORD_LENGTH_CAP,
     PLACEMENT_RESTRICTION,
     ROOM_RETENTION_DAYS,
@@ -244,6 +246,7 @@ class RoomManager:
         host_name: str,
         board_size: int = DEFAULT_BOARD_SIZE,
         min_word_length: int | None = None,
+        turn_timer_seconds: int | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         clean_host = _clean_name(host_name)
         if len(clean_host) < 2:
@@ -252,6 +255,9 @@ class RoomManager:
         min_len = int(min_word_length if min_word_length is not None else DEFAULT_MIN_WORD_LENGTH)
         if min_len < 2 or min_len > 10:
             raise ValueError("Minimum word length must be between 2 and 10.")
+        timer_sec = int(turn_timer_seconds if turn_timer_seconds is not None else DEFAULT_TURN_TIMER_SECONDS)
+        if timer_sec < 0 or timer_sec > MAX_TURN_TIMER_SECONDS:
+            raise ValueError(f"Turn timer must be 0 (off) or between 1 and {MAX_TURN_TIMER_SECONDS} seconds.")
 
         rules = GameRulesConfig(
             min_word_length=min_len,
@@ -262,6 +268,7 @@ class RoomManager:
             allow_slang=ALLOW_SLANG,
             end_condition=END_CONDITION,
             max_moves=DEFAULT_MAX_MOVES,
+            turn_timer_seconds=timer_sec,
         )
 
         with self._lock:
@@ -391,6 +398,8 @@ class RoomManager:
             if p is None:
                 return None
             p["connected"] = bool(connected)
+            if room.get("status") == "playing":
+                ge.sync_turn_timer(room)
             self._save_room_locked(room)
             return room
 
@@ -440,9 +449,11 @@ class RoomManager:
                 allow_slang=bool(rules_dict.get("allow_slang", ALLOW_SLANG)),
                 end_condition=str(rules_dict.get("end_condition", END_CONDITION)),
                 max_moves=rules_dict.get("max_moves"),
+                turn_timer_seconds=int(rules_dict.get("turn_timer_seconds", DEFAULT_TURN_TIMER_SECONDS) or 0),
             )
             room["status"] = "playing"
             room["game"] = ge.create_game_state(size=room["board_size"], players=room["players"], rules=rules_cfg)
+            ge.sync_turn_timer(room, reset_for_new_turn=True)
             self._save_room_locked(room)
             return True, "Game started!", room
 
@@ -544,8 +555,23 @@ class RoomManager:
                 return False, f"{cur_p['name']} is currently connected.", room
             room["game"]["pending_claim"] = None
             ge.advance_turn(room)
+            ge.sync_turn_timer(room, reset_for_new_turn=True)
             self._save_room_locked(room)
             return True, f"Passed turn from disconnected player.", room
+
+    def process_turn_timers(self, now_utc: datetime | None = None) -> list[tuple[str, dict[str, Any], dict[str, Any]]]:
+        """Advance expired placement timers across active playing rooms and return broadcast events."""
+        now = now_utc or datetime.now(timezone.utc)
+        expired_events: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
+        with self._lock:
+            for code, room in list(self._rooms.items()):
+                if room.get("status") != "playing":
+                    continue
+                expired, ev = ge.check_and_expire_turn_timer(room, now_utc=now)
+                if expired and ev is not None:
+                    self._save_room_locked(room)
+                    expired_events.append((code, room, ev))
+        return expired_events
 
     def reset_game(self, code: str, host_id: str) -> tuple[bool, str, dict[str, Any] | None]:
         norm = str(code or "").strip().upper()
@@ -565,9 +591,11 @@ class RoomManager:
                 allow_slang=bool(rules_dict.get("allow_slang", ALLOW_SLANG)),
                 end_condition=str(rules_dict.get("end_condition", END_CONDITION)),
                 max_moves=rules_dict.get("max_moves"),
+                turn_timer_seconds=int(rules_dict.get("turn_timer_seconds", DEFAULT_TURN_TIMER_SECONDS) or 0),
             )
             room["status"] = "playing"
             room["game"] = ge.create_game_state(size=room["board_size"], players=room["players"], rules=rules_cfg)
+            ge.sync_turn_timer(room, reset_for_new_turn=True)
             self._save_room_locked(room)
             return True, "Board reset by host.", room
 
@@ -584,6 +612,7 @@ class RoomManager:
             room["game"]["current_turn_player_id"] = ""
             room["game"]["ended_reason"] = "host_ended"
             room["game"]["winner_ids"] = ge._compute_winners(room["players"])
+            ge.sync_turn_timer(room)
             self._save_room_locked(room)
             return True, "Game ended by host.", room
 
@@ -627,6 +656,7 @@ class RoomManager:
                 "claimed_words": game.get("claimed_words", []),
                 "claimed_coords": [[r, c] for r, c in sorted(ge._get_claimed_coords_set(game))],
                 "move_history": game.get("move_history", [])[-60:],
+                "turn_timer": ge.get_turn_timer_snapshot(room),
                 "winner_ids": game.get("winner_ids", []),
                 "ended_reason": game.get("ended_reason", ""),
                 "rules": game.get("rules") or room.get("rules") or {},

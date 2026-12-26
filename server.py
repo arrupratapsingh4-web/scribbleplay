@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -17,22 +18,60 @@ from config import (
     BOARD_PRESETS,
     DEFAULT_BOARD_SIZE,
     DEFAULT_MIN_WORD_LENGTH,
+    DEFAULT_TURN_TIMER_SECONDS,
     FALLBACK_URL,
     GameRulesConfig,
     HOST,
     IS_CLOUD_PUBLIC,
     MAX_BOARD_SIZE,
+    MAX_TURN_TIMER_SECONDS,
     MIN_BOARD_SIZE,
     PORT,
     PUBLIC_DOMAIN,
     PUBLIC_URL,
     STATIC_DIR,
+    TURN_TIMER_PRESETS,
 )
 from dictionary import WordDictionary
 from network_utils import generate_qr_svg, get_network_info
 from room_manager import RoomManager
 
-app = FastAPI(title="ScribblePlay Multiplayer", version="1.0.0")
+word_dict = WordDictionary.load_from_file()
+room_manager = RoomManager(dictionary=word_dict)
+
+# room_code -> {player_id: WebSocket}
+_room_sockets: dict[str, dict[str, WebSocket]] = {}
+_ws_lock = asyncio.Lock()
+
+
+async def _turn_timer_loop() -> None:
+    """Background tick loop checking server-authoritative placement turn timers."""
+    while True:
+        try:
+            await asyncio.sleep(0.4)
+            expired = room_manager.process_turn_timers()
+            for code, updated_room, ev in expired:
+                await _broadcast_room(code, updated_room, event=ev)
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            await asyncio.sleep(0.5)
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    task = asyncio.create_task(_turn_timer_loop())
+    try:
+        yield
+    finally:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
+app = FastAPI(title="ScribblePlay Multiplayer", version="1.1.0", lifespan=_lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -43,18 +82,12 @@ app.add_middleware(
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
-word_dict = WordDictionary.load_from_file()
-room_manager = RoomManager(dictionary=word_dict)
-
-# room_code -> {player_id: WebSocket}
-_room_sockets: dict[str, dict[str, WebSocket]] = {}
-_ws_lock = asyncio.Lock()
-
 
 class CreateRoomRequest(BaseModel):
     player_name: str = Field(..., min_length=1, max_length=32)
     board_size: int = Field(default=DEFAULT_BOARD_SIZE, ge=MIN_BOARD_SIZE, le=MAX_BOARD_SIZE)
     min_word_length: int = Field(default=DEFAULT_MIN_WORD_LENGTH, ge=2, le=10)
+    turn_timer_seconds: int = Field(default=DEFAULT_TURN_TIMER_SECONDS, ge=0, le=MAX_TURN_TIMER_SECONDS)
 
 
 class JoinRoomRequest(BaseModel):
@@ -133,9 +166,27 @@ async def get_config() -> JSONResponse:
             "min_board_size": MIN_BOARD_SIZE,
             "max_board_size": MAX_BOARD_SIZE,
             "default_board_size": DEFAULT_BOARD_SIZE,
+            "turn_timer_presets": TURN_TIMER_PRESETS,
+            "default_turn_timer_seconds": DEFAULT_TURN_TIMER_SECONDS,
             "dictionary_size": len(word_dict),
             "dictionary_source": word_dict.source_name,
             "rules": GameRulesConfig().to_dict(),
+        }
+    )
+
+
+@app.get("/api/words/{word}")
+async def lookup_word_api(word: str) -> JSONResponse:
+    clean = (word or "").strip().upper()
+    info = word_dict.lookup_info(clean)
+    return JSONResponse(
+        {
+            "ok": True,
+            "word": clean,
+            "valid": word_dict.is_valid_word(clean, min_length=2),
+            "proper_noun": word_dict.is_proper_noun_or_name(clean),
+            "part_of_speech": info["part_of_speech"],
+            "definition": info["definition"],
         }
     )
 
@@ -211,6 +262,7 @@ async def create_room_api(req: CreateRoomRequest) -> JSONResponse:
             host_name=req.player_name,
             board_size=req.board_size,
             min_word_length=req.min_word_length,
+            turn_timer_seconds=req.turn_timer_seconds,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

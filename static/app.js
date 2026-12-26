@@ -33,6 +33,7 @@
   const presetButtons = document.getElementById("presetButtons");
   const customSizeInput = document.getElementById("customSizeInput");
   const minWordLengthInput = document.getElementById("minWordLengthInput");
+  const turnTimerSelect = document.getElementById("turnTimerSelect");
   const createError = document.getElementById("createError");
 
   // Join room elements
@@ -59,6 +60,8 @@
   const wsStatusPill = document.getElementById("wsStatusPill");
   const turnBanner = document.getElementById("turnBanner");
   const turnBannerText = document.getElementById("turnBannerText");
+  const turnTimerPill = document.getElementById("turnTimerPill");
+  const turnTimerText = document.getElementById("turnTimerText");
   const passTurnBtn = document.getElementById("passTurnBtn");
   const resetGameBtn = document.getElementById("resetGameBtn");
   const endGameBtn = document.getElementById("endGameBtn");
@@ -159,6 +162,8 @@
   let manualStep = 0;
   const MANUAL_TOTAL_STEPS = 6;
   let configuredPublicUrl = "";
+  let timerClockOffsetMs = 0;
+  let timerIntervalId = null;
 
   function buildApiUrl(path) {
     const cleanPath = path.startsWith("/") ? path : `/${path}`;
@@ -611,6 +616,7 @@
     }
     const boardSize = Number(customSizeInput.value);
     const minWordLength = Number(minWordLengthInput.value || 3);
+    const turnTimerSeconds = Number(turnTimerSelect?.value ?? 60);
     if (!name || name.length < 2) {
       setError(createError, "Please enter a guest nickname (at least 2 characters).");
       return;
@@ -628,6 +634,7 @@
           player_name: name,
           board_size: boardSize,
           min_word_length: minWordLength,
+          turn_timer_seconds: turnTimerSeconds,
         }),
       });
       const data = await res.json();
@@ -775,6 +782,12 @@
       manualValidation = null;
       interactionMode = "place";
       showToast(ev.message, false);
+    } else if (ev.kind === "turn_timeout" && ev.message) {
+      manualSelection = [];
+      manualValidation = null;
+      selectedCell = null;
+      interactionMode = "place";
+      showToast(ev.message, false);
     } else if (ev.kind === "game_started") {
       manualSelection = [];
       manualValidation = null;
@@ -791,8 +804,54 @@
   }
 
   // ---------- Render Lobby / Game / Finished ----------
+  function renderTurnTimer() {
+    if (!turnTimerPill || !turnTimerText) return;
+    const t = roomState?.game?.turn_timer;
+    if (!roomState || roomState.status !== "playing" || !t || !t.enabled) {
+      turnTimerPill.classList.add("hidden");
+      return;
+    }
+    turnTimerPill.classList.remove("hidden", "paused", "warning", "critical");
+    if (t.status === "paused_solo") {
+      const rem = Math.ceil(Number(t.remaining_seconds || t.duration_seconds || 0));
+      turnTimerPill.classList.add("paused");
+      turnTimerText.textContent = `⏸ ${rem}s • Solo Paused`;
+      return;
+    }
+    if (t.status === "paused_claim") {
+      turnTimerPill.classList.add("paused");
+      turnTimerText.textContent = "⏸ Claiming Word";
+      return;
+    }
+    if (t.status === "running" && t.deadline_utc) {
+      const dlMs = Date.parse(t.deadline_utc);
+      const serverNowMs = Date.now() + timerClockOffsetMs;
+      const remSec = Math.max(0, Math.ceil((dlMs - serverNowMs) / 1000));
+      if (remSec <= 5) turnTimerPill.classList.add("critical");
+      else if (remSec <= 10) turnTimerPill.classList.add("warning");
+      turnTimerText.textContent = `⏱ ${remSec}s`;
+      return;
+    }
+    turnTimerPill.classList.add("paused");
+    turnTimerText.textContent = `⏱ ${Math.ceil(Number(t.remaining_seconds || 0))}s`;
+  }
+
   function applyRoomSnapshot(room) {
     roomState = room;
+    const srvNow = room?.game?.turn_timer?.server_now_utc;
+    if (srvNow) {
+      const parsedSrv = Date.parse(srvNow);
+      if (!Number.isNaN(parsedSrv)) {
+        timerClockOffsetMs = parsedSrv - Date.now();
+      }
+    }
+    if (!timerIntervalId) {
+      timerIntervalId = setInterval(() => {
+        if (currentView === "game" && roomState?.status === "playing") {
+          renderTurnTimer();
+        }
+      }, 250);
+    }
     recordRecentZone(room);
     if (room.status === "lobby") {
       finishedModal.classList.add("hidden");
@@ -975,6 +1034,7 @@
       turnBanner.classList.remove("mine");
     }
 
+    renderTurnTimer();
     pendingBanner.classList.toggle("hidden", !pending);
 
     // Host actions
@@ -1033,7 +1093,7 @@
       scoreboardList.appendChild(row);
     }
 
-    // Claimed words history
+    // Claimed words history with WordNet POS + definition
     const claimed = g.claimed_words || [];
     claimedCountBadge.textContent = String(claimed.length);
     if (claimed.length === 0) {
@@ -1042,13 +1102,21 @@
       claimedWordsList.innerHTML = "";
       for (const cw of [...claimed].reverse()) {
         const row = document.createElement("div");
-        row.className = "claimed-item";
+        row.className = "claimed-item claimed-item-wrap";
+        const posHtml = cw.part_of_speech
+          ? `<span class="pos-badge">${escapeHtml(cw.part_of_speech)}</span>`
+          : "";
+        const defText = cw.definition || "Definition unavailable";
+        const defClass = defText === "Definition unavailable" ? "word-def-line unavailable" : "word-def-line";
         row.innerHTML = `
-          <span>
-            <strong style="color:${escapeHtml(cw.player_color)}">${escapeHtml(cw.word)}</strong>
-            <span style="color:#94a3b8;font-size:11px;"> • ${escapeHtml(cw.player_name)} • ${escapeHtml(cw.direction_label)} (${escapeHtml(cw.coord_range)})</span>
-          </span>
-          <strong style="color:#34d399;font-family:var(--font-mono);">+${cw.score}</strong>
+          <div class="claimed-item-top">
+            <span>
+              <strong style="color:${escapeHtml(cw.player_color)}">${escapeHtml(cw.word)}</strong>${posHtml}
+              <span style="color:#94a3b8;font-size:11px;"> • ${escapeHtml(cw.player_name)} • ${escapeHtml(cw.direction_label)} (${escapeHtml(cw.coord_range)})</span>
+            </span>
+            <strong style="color:#34d399;font-family:var(--font-mono);">+${cw.score}</strong>
+          </div>
+          <div class="${defClass}">${escapeHtml(defText)}</div>
         `;
         row.addEventListener("mouseenter", () => {
           hoveredClaimCells = new Set((cw.cells || []).map(([r, c]) => `${r},${c}`));
@@ -1062,7 +1130,7 @@
       }
     }
 
-    // Move history (highlight newest move cleanly)
+    // Move history (highlight newest move & timeout events cleanly)
     const moves = g.move_history || [];
     movesCountBadge.textContent = String(g.moves_count || moves.length);
     if (moves.length === 0) {
@@ -1073,25 +1141,35 @@
       reversedMoves.forEach((mv, idx) => {
         const isLatest = idx === 0;
         const row = document.createElement("div");
-        row.className = "move-item" + (isLatest ? " latest" : "");
-        const claimTxt = mv.claimed_word ? ` → <strong>${escapeHtml(mv.claimed_word)}</strong> (+${mv.points})` : "";
+        row.className = "move-item" + (isLatest ? " latest" : "") + (mv.timeout ? " timeout" : "");
         const badgeHtml = isLatest ? `<span class="latest-pill">Latest</span>` : "";
-        row.innerHTML = `
-          <span>#${mv.move_number} <strong style="color:${escapeHtml(mv.player_color)}">${escapeHtml(mv.player_name)}</strong> placed <strong>${escapeHtml(mv.letter)}</strong> at ${escapeHtml(mv.coord)}${claimTxt}</span>
-          ${badgeHtml}
-        `;
+        if (mv.timeout) {
+          row.innerHTML = `
+            <span>#${mv.move_number} <strong style="color:${escapeHtml(mv.player_color)}">${escapeHtml(mv.player_name)}</strong> ${escapeHtml(mv.message || "timed out — turn passed")}</span>
+            ${badgeHtml}
+          `;
+        } else {
+          const claimTxt = mv.claimed_word ? ` → <strong>${escapeHtml(mv.claimed_word)}</strong> (+${mv.points})` : "";
+          row.innerHTML = `
+            <span>#${mv.move_number} <strong style="color:${escapeHtml(mv.player_color)}">${escapeHtml(mv.player_name)}</strong> placed <strong>${escapeHtml(mv.letter)}</strong> at ${escapeHtml(mv.coord)}${claimTxt}</span>
+            ${badgeHtml}
+          `;
+        }
         moveHistoryList.appendChild(row);
       });
     }
 
     // Rules box
     const rules = g.rules || {};
+    const timerSec = Number(rules.turn_timer_seconds || 0);
+    const timerLabel = timerSec > 0 ? `${timerSec}s (placement only)` : "Off";
     rulesSummaryBox.innerHTML = `
       • Min length: <strong>${rules.min_word_length || 3}</strong> letters (configurable)<br/>
       • Directions: <strong>Left→Right</strong>, <strong>Top→Bottom</strong> (no diagonals)<br/>
+      • Turn Timer: <strong>${escapeHtml(timerLabel)}</strong><br/>
       • Claims: <strong>Max ${rules.max_claims_per_turn || 1}</strong> newly completed word/turn<br/>
       • Placement: <strong>${escapeHtml(rules.placement_restriction || "anywhere")}</strong><br/>
-      • Dictionary: Standard English (${dictBadge.textContent})
+      • Dictionary: Common English + WordNet (${dictBadge.textContent})
     `;
 
     // Claim modal
@@ -1120,10 +1198,16 @@
       btn.type = "button";
       btn.className = "claim-option";
       btn.dataset.instanceId = cand.instance_id;
+      const posBadge = cand.part_of_speech
+        ? `<span class="pos-badge">${escapeHtml(cand.part_of_speech)}</span>`
+        : "";
+      const defTxt = cand.definition || "Definition unavailable";
+      const defCls = defTxt === "Definition unavailable" ? "word-def-line unavailable" : "word-def-line";
       btn.innerHTML = `
         <div>
-          <div style="font-size:17px;font-weight:900;letter-spacing:0.06em;">${escapeHtml(cand.word)}</div>
+          <div style="font-size:17px;font-weight:900;letter-spacing:0.06em;">${escapeHtml(cand.word)}${posBadge}</div>
           <div style="font-size:11.5px;color:#94a3b8;">${escapeHtml(cand.direction_label)} • ${escapeHtml(cand.coord_range)} • ${cand.length} letters</div>
+          <div class="${defCls}">${escapeHtml(defTxt)}</div>
         </div>
         <span style="font-family:var(--font-mono);font-size:15px;font-weight:800;color:#34d399;">+${cand.score} pts</span>
       `;
@@ -1399,7 +1483,9 @@
         manualFeedback.classList.remove("hidden", "valid", "invalid");
         if (manualValidation.ok) {
           manualFeedback.classList.add("valid");
-          manualFeedback.textContent = `${manualValidation.word} — ${manualValidation.length} letters (+${manualValidation.score} pts) • ${manualValidation.direction_label} (${manualValidation.coord_range})`;
+          const posStr = manualValidation.part_of_speech ? ` [${manualValidation.part_of_speech}]` : "";
+          const defStr = manualValidation.definition || "Definition unavailable";
+          manualFeedback.textContent = `${manualValidation.word}${posStr} — ${manualValidation.length} letters (+${manualValidation.score} pts) • ${manualValidation.direction_label} (${manualValidation.coord_range}) — ${defStr}`;
           claimManualBtn.classList.remove("hidden");
           claimManualBtn.disabled = !canAct;
         } else {

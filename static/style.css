@@ -1474,6 +1474,108 @@ input:focus {
   color: #fecdd3;
 }
 
+/* ---------- Turn Timer & Word Definitions ---------- */
+.select-input {
+  width: 100%;
+  padding: 11px 13px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--bg-deep);
+  color: #fff;
+  font-size: 14px;
+  font-family: inherit;
+  outline: none;
+  cursor: pointer;
+}
+
+.select-input:focus {
+  border-color: var(--accent-blue);
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.15);
+}
+
+.turn-cluster {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.timer-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(15, 23, 42, 0.85);
+  color: #7dd3fc;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.timer-pill.paused {
+  border-color: rgba(148, 163, 184, 0.35);
+  color: #cbd5e1;
+}
+
+.timer-pill.warning {
+  border-color: rgba(245, 158, 11, 0.65);
+  background: rgba(245, 158, 11, 0.14);
+  color: #fde68a;
+}
+
+.timer-pill.critical {
+  border-color: rgba(244, 63, 94, 0.78);
+  background: rgba(244, 63, 94, 0.18);
+  color: #fecdd3;
+}
+
+.claimed-item-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.claimed-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pos-badge {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(139, 92, 246, 0.45);
+  background: rgba(139, 92, 246, 0.16);
+  color: #ddd6fe;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: lowercase;
+  vertical-align: middle;
+}
+
+.word-def-line {
+  font-size: 11.5px;
+  color: #94a3b8;
+  line-height: 1.4;
+}
+
+.word-def-line.unavailable {
+  font-style: italic;
+  color: #64748b;
+}
+
+.move-item.timeout {
+  border-left: 2px solid #f59e0b;
+  color: #fde68a;
+}
+
 /* ---------- How to Play Manual Modal ---------- */
 .hero-manual-row {
   margin-top: 2px;
