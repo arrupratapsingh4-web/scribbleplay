@@ -77,10 +77,11 @@ def get_network_info(
     port: int,
     bind_host: str,
     public_url: str | None = None,
+    fallback_url: str | None = None,
     is_cloud: bool = False,
     db_backend: str = "sqlite",
 ) -> dict[str, Any]:
-    """Return dynamic local or public cloud URLs for the running Scribble server."""
+    """Return dynamic local or public cloud URLs for the running ScribblePlay server."""
     if is_cloud and public_url:
         parsed = urlparse(public_url)
         host_only = parsed.hostname or public_url
@@ -93,6 +94,7 @@ def get_network_info(
             "localhost_url": f"http://127.0.0.1:{port}",
             "lan_ip": host_only,
             "lan_url": public_url,
+            "fallback_url": fallback_url or None,
             "lan_enabled": True,
             "db_backend": db_backend,
         }
@@ -109,6 +111,7 @@ def get_network_info(
         "localhost_url": localhost_url,
         "lan_ip": lan_ip,
         "lan_url": lan_url,
+        "fallback_url": fallback_url or None,
         "lan_enabled": bind_host in {"0.0.0.0", "::"} and lan_url is not None,
         "db_backend": db_backend,
     }

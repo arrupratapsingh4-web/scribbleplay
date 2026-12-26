@@ -539,18 +539,33 @@ def test_lan_network_discovery_and_qr_endpoint() -> None:
 
 
 def test_render_public_mode_and_postgres_backend_logic(monkeypatch) -> None:
-    """Verify configurable public domain/Render mode, ScribblePlay branding, /healthz, and Neon Postgres logic."""
+    """Verify PUBLIC_DOMAIN beats RENDER_EXTERNAL_URL while preserving fallback_url, /healthz, and Neon Postgres logic."""
     import config
     import room_manager as rm_mod
     import server as srv
 
-    assert config.normalize_public_origin(raw_domain="ScribblePlay.com") == "https://scribbleplay.com"
-    assert config.normalize_public_origin(raw_url="https://scribbleplay.onrender.com/") == "https://scribbleplay.onrender.com"
+    primary, fallback = config.resolve_public_origins(
+        public_url="",
+        public_domain="scribbleplay.qzz.io",
+        render_external_url="https://scribbleplay.onrender.com",
+    )
+    assert primary == "https://scribbleplay.qzz.io"
+    assert fallback == "https://scribbleplay.onrender.com"
 
-    # 1. Simulate configured public domain (e.g. PUBLIC_DOMAIN=ScribblePlay.com) on /api/network, /api/config, and /healthz
+    # Without PUBLIC_DOMAIN/PUBLIC_URL, Render's RENDER_EXTERNAL_URL is used as primary too
+    primary_fb, fallback_fb = config.resolve_public_origins(
+        public_url="",
+        public_domain="",
+        render_external_url="https://scribbleplay.onrender.com",
+    )
+    assert primary_fb == "https://scribbleplay.onrender.com"
+    assert fallback_fb == "https://scribbleplay.onrender.com"
+
+    # 1. Simulate PUBLIC_DOMAIN=scribbleplay.qzz.io alongside RENDER_EXTERNAL_URL on /api/network, /api/config, and /healthz
     monkeypatch.setattr(srv, "IS_CLOUD_PUBLIC", True)
-    monkeypatch.setattr(srv, "PUBLIC_DOMAIN", "ScribblePlay.com")
-    monkeypatch.setattr(srv, "PUBLIC_URL", config.normalize_public_origin(raw_domain="ScribblePlay.com"))
+    monkeypatch.setattr(srv, "PUBLIC_DOMAIN", "scribbleplay.qzz.io")
+    monkeypatch.setattr(srv, "PUBLIC_URL", primary)
+    monkeypatch.setattr(srv, "FALLBACK_URL", fallback)
     tmp_srv = tempfile.mkdtemp(prefix="scribble_render_mode_")
     with _ServerRunner(tmp_srv, port=8063) as env:
         base = f"http://127.0.0.1:{env.port}"
@@ -561,14 +576,16 @@ def test_render_public_mode_and_postgres_backend_logic(monkeypatch) -> None:
         with urllib.request.urlopen(f"{base}/api/config", timeout=5) as resp:
             cfg_data = json.loads(resp.read().decode("utf-8"))
         assert cfg_data["app_name"] == "ScribblePlay"
-        assert cfg_data["public_domain"] == "ScribblePlay.com"
-        assert cfg_data["public_url"] == "https://scribbleplay.com"
+        assert cfg_data["public_domain"] == "scribbleplay.qzz.io"
+        assert cfg_data["public_url"] == "https://scribbleplay.qzz.io"
+        assert cfg_data["fallback_url"] == "https://scribbleplay.onrender.com"
 
         with urllib.request.urlopen(f"{base}/api/network", timeout=5) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         assert data["mode"] == "public"
-        assert data["lan_url"] == "https://scribbleplay.com"
-        assert data["lan_ip"] == "scribbleplay.com"
+        assert data["lan_url"] == "https://scribbleplay.qzz.io"
+        assert data["lan_ip"] == "scribbleplay.qzz.io"
+        assert data["fallback_url"] == "https://scribbleplay.onrender.com"
 
     # 2. Verify RoomManager PostgreSQL path + retry on transient Neon wake-up OperationalError
     stored: dict[str, tuple[str, str, str]] = {}

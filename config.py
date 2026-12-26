@@ -25,7 +25,7 @@ PORT = int(os.environ.get("PORT") or os.environ.get("SCRIBBLE_PORT", "8050"))
 
 
 def normalize_public_origin(raw_url: str | None = None, raw_domain: str | None = None) -> str:
-    """Build an HTTPS public origin from explicit PUBLIC_URL / RENDER_EXTERNAL_URL / PUBLIC_DOMAIN."""
+    """Build an HTTPS public origin from explicit URL or bare domain."""
     candidate = (raw_url or "").strip().rstrip("/")
     if candidate:
         if not candidate.startswith(("http://", "https://")):
@@ -39,12 +39,26 @@ def normalize_public_origin(raw_url: str | None = None, raw_domain: str | None =
     return f"https://{domain.lower()}"
 
 
+def resolve_public_origins(
+    public_url: str | None = None,
+    public_domain: str | None = None,
+    render_external_url: str | None = None,
+) -> tuple[str, str]:
+    """Resolve (primary_url, fallback_url) giving PUBLIC_URL / PUBLIC_DOMAIN priority over RENDER_EXTERNAL_URL."""
+    primary = normalize_public_origin(raw_url=public_url, raw_domain=public_domain)
+    fallback = normalize_public_origin(raw_url=render_external_url)
+    if not primary:
+        primary = fallback
+    return primary, fallback
+
+
 PUBLIC_DOMAIN = (os.environ.get("PUBLIC_DOMAIN") or os.environ.get("SCRIBBLE_PUBLIC_DOMAIN") or "").strip()
-PUBLIC_URL = normalize_public_origin(
-    raw_url=os.environ.get("PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL"),
-    raw_domain=PUBLIC_DOMAIN,
+PUBLIC_URL, FALLBACK_URL = resolve_public_origins(
+    public_url=os.environ.get("PUBLIC_URL"),
+    public_domain=PUBLIC_DOMAIN,
+    render_external_url=os.environ.get("RENDER_EXTERNAL_URL"),
 )
-IS_CLOUD_PUBLIC = bool(PUBLIC_URL or os.environ.get("RENDER"))
+IS_CLOUD_PUBLIC = bool(PUBLIC_URL or FALLBACK_URL or os.environ.get("RENDER"))
 
 MIN_BOARD_SIZE = 6
 MAX_BOARD_SIZE = 100

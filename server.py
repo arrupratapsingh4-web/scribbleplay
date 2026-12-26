@@ -17,6 +17,7 @@ from config import (
     BOARD_PRESETS,
     DEFAULT_BOARD_SIZE,
     DEFAULT_MIN_WORD_LENGTH,
+    FALLBACK_URL,
     GameRulesConfig,
     HOST,
     IS_CLOUD_PUBLIC,
@@ -127,6 +128,7 @@ async def get_config() -> JSONResponse:
             "app_name": APP_NAME,
             "public_domain": PUBLIC_DOMAIN or None,
             "public_url": PUBLIC_URL or None,
+            "fallback_url": FALLBACK_URL or None,
             "presets": BOARD_PRESETS,
             "min_board_size": MIN_BOARD_SIZE,
             "max_board_size": MAX_BOARD_SIZE,
@@ -163,6 +165,7 @@ async def get_network_api(request: Request) -> JSONResponse:
         port=active_port,
         bind_host=HOST,
         public_url=resolved_public,
+        fallback_url=FALLBACK_URL,
         is_cloud=is_cloud,
         db_backend=room_manager.backend_name,
     )
@@ -177,6 +180,7 @@ async def get_network_qr_svg(request: Request, room: str | None = Query(default=
         port=active_port,
         bind_host=HOST,
         public_url=resolved_public,
+        fallback_url=FALLBACK_URL,
         is_cloud=is_cloud,
         db_backend=room_manager.backend_name,
     )
