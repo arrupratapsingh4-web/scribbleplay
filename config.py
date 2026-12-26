@@ -88,7 +88,7 @@ class GameRulesConfig:
     allow_slang: bool = ALLOW_SLANG
     end_condition: str = END_CONDITION
     max_moves: int | None = DEFAULT_MAX_MOVES
-    directions: tuple[str, str] = ("horizontal_ltr", "vertical_btt")
+    directions: tuple[str, str] = ("horizontal_ltr", "vertical_ttb")
     diagonal_allowed: bool = False
     points_per_letter: int = 1
     max_claims_per_turn: int = 1

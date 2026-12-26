@@ -1088,7 +1088,7 @@
     const rules = g.rules || {};
     rulesSummaryBox.innerHTML = `
       • Min length: <strong>${rules.min_word_length || 3}</strong> letters (configurable)<br/>
-      • Directions: <strong>Left→Right</strong>, <strong>Bottom→Top</strong> (no diagonals)<br/>
+      • Directions: <strong>Left→Right</strong>, <strong>Top→Bottom</strong> (no diagonals)<br/>
       • Claims: <strong>Max ${rules.max_claims_per_turn || 1}</strong> newly completed word/turn<br/>
       • Placement: <strong>${escapeHtml(rules.placement_restriction || "anywhere")}</strong><br/>
       • Dictionary: Standard English (${dictBadge.textContent})
@@ -1286,6 +1286,45 @@
     requestDraw();
   });
 
+  function getClientDirectionError(selection) {
+    if (!selection || selection.length < 2) return null;
+    const rows = new Set(selection.map((p) => p.row));
+    const cols = new Set(selection.map((p) => p.col));
+    const isH = rows.size === 1;
+    const isV = cols.size === 1;
+    if (!isH && !isV) {
+      return "Letters must be in a straight horizontal or vertical line.";
+    }
+    if (isH) {
+      const cSeq = selection.map((p) => p.col);
+      const sorted = [...cSeq].sort((a, b) => a - b);
+      if (sorted[sorted.length - 1] - sorted[0] + 1 !== cSeq.length) {
+        return "Selected cells are not consecutive.";
+      }
+      const isLtr = cSeq.every((c, i) => i === 0 || c === cSeq[i - 1] + 1);
+      if (!isLtr) {
+        const isRtl = cSeq.every((c, i) => i === 0 || c === cSeq[i - 1] - 1);
+        return isRtl
+          ? "Right → Left direction is not allowed. Words must read Left → Right."
+          : "Letters must be selected in Left → Right order.";
+      }
+      return null;
+    }
+    const rSeq = selection.map((p) => p.row);
+    const sorted = [...rSeq].sort((a, b) => a - b);
+    if (sorted[sorted.length - 1] - sorted[0] + 1 !== rSeq.length) {
+      return "Selected cells are not consecutive.";
+    }
+    const isTtb = rSeq.every((r, i) => i === 0 || r === rSeq[i - 1] + 1);
+    if (!isTtb) {
+      const isBtt = rSeq.every((r, i) => i === 0 || r === rSeq[i - 1] - 1);
+      return isBtt
+        ? "Bottom → Top direction is not allowed. Words must read Top → Bottom."
+        : "Letters must be selected in Top → Bottom order.";
+    }
+    return null;
+  }
+
   function syncPlacementControls() {
     const canAct = canPlaceRightNow();
     if (!canAct && interactionMode === "select_word") {
@@ -1318,6 +1357,7 @@
 
       const claimedSet = getClaimedCellSet();
       const hasClaimedOverlap = manualSelection.some((p) => claimedSet.has(`${p.row},${p.col}`));
+      const clientDirError = getClientDirectionError(manualSelection);
 
       // Update floating word preview HUD over board stage
       if (floatingWordHud) {
@@ -1343,10 +1383,13 @@
         } else if (hasClaimedOverlap) {
           floatingWordHud.classList.add("invalid");
           hudStatusText.textContent = "These letters have already been used in a claimed word.";
+        } else if (clientDirError) {
+          floatingWordHud.classList.add("invalid");
+          hudStatusText.textContent = clientDirError;
         } else {
           hudStatusText.textContent = manualSelection.length
             ? "Click Validate Word below to check dictionary & score."
-            : "Tap unclaimed occupied letters on the board (claimed violet tiles cannot be reused).";
+            : "Tap unclaimed occupied letters Left → Right or Top → Bottom.";
         }
       }
 
@@ -1369,6 +1412,12 @@
         manualFeedback.classList.remove("hidden", "valid", "invalid");
         manualFeedback.classList.add("invalid");
         manualFeedback.textContent = "These letters have already been used in a claimed word.";
+        claimManualBtn.classList.add("hidden");
+        claimManualBtn.disabled = true;
+      } else if (clientDirError) {
+        manualFeedback.classList.remove("hidden", "valid", "invalid");
+        manualFeedback.classList.add("invalid");
+        manualFeedback.textContent = clientDirError;
         claimManualBtn.classList.add("hidden");
         claimManualBtn.disabled = true;
       } else {

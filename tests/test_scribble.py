@@ -103,31 +103,39 @@ def test_horizontal_word_and_no_auto_claim_shortest(eng_dict: WordDictionary) ->
     assert not ok_dup
 
 
-def test_vertical_bottom_to_top_only_and_no_top_to_bottom(eng_dict: WordDictionary) -> None:
+def test_vertical_top_to_bottom_only_and_no_bottom_to_top(eng_dict: WordDictionary) -> None:
     rm, room, p1, p2 = _make_room_playing(10, eng_dict)
     code = room["code"]
 
-    # Bottom -> Top: row 5='C', row 4='A', row 3='T' spells CAT bottom->top
-    assert rm.place_letter(code, p1["player_id"], 5, 2, "C")[0]
-    assert rm.place_letter(code, p2["player_id"], 4, 2, "A")[0]
-    ok, _, res, _ = rm.place_letter(code, p1["player_id"], 3, 2, "T")
+    # Top -> Bottom: row 2='C', row 3='A', row 4='T' (C3->C5) spells CAT top->bottom
+    assert rm.place_letter(code, p1["player_id"], 2, 2, "C")[0]
+    assert rm.place_letter(code, p2["player_id"], 3, 2, "A")[0]
+    ok, _, res, _ = rm.place_letter(code, p1["player_id"], 4, 2, "T")
     assert ok and res["pending_claim"] is not None
     words = {c["word"]: c for c in res["pending_claim"]["candidates"]}
     assert "CAT" in words
     assert words["CAT"]["direction"] == "V"
-    assert words["CAT"]["direction_label"] == "Bottom → Top"
+    assert words["CAT"]["direction_label"] == "Top → Bottom"
     assert rm.claim_word(code, p1["player_id"], words["CAT"]["instance_id"])[0]
     assert p1["score"] == 3
 
-    # Verify top-to-bottom DOES NOT trigger a word only valid downward:
-    # Top->bottom J-A-Z-Z spells JAZZ downward, whereas reading bottom-to-top gives Z-Z-A-J (no valid word).
-    assert rm.place_letter(code, p2["player_id"], 1, 6, "J")[0]
-    assert rm.place_letter(code, p1["player_id"], 2, 6, "A")[0]
-    assert rm.place_letter(code, p2["player_id"], 3, 6, "Z")[0]
-    ok2, _, res2, _ = rm.place_letter(code, p1["player_id"], 4, 6, "Z")
+    # Verify Bottom -> Top DOES NOT trigger a word only valid upwards:
+    # Bottom->top E6='O', E5='N', E4='E' spells ONE upwards, whereas Top->bottom reads E-N-O (invalid).
+    assert rm.place_letter(code, p2["player_id"], 5, 4, "O")[0]
+    assert rm.place_letter(code, p1["player_id"], 4, 4, "N")[0]
+    ok_one, _, res_one, _ = rm.place_letter(code, p2["player_id"], 3, 4, "E")
+    assert ok_one
+    found_up_one = [c["word"] for c in (res_one["pending_claim"]["candidates"] if res_one["pending_claim"] else [])]
+    assert "ONE" not in found_up_one
+
+    # Also verify Bottom->top J-A-Z-Z does not trigger downwards
+    assert rm.place_letter(code, p1["player_id"], 6, 6, "J")[0]
+    assert rm.place_letter(code, p2["player_id"], 5, 6, "A")[0]
+    assert rm.place_letter(code, p1["player_id"], 4, 6, "Z")[0]
+    ok2, _, res2, _ = rm.place_letter(code, p2["player_id"], 3, 6, "Z")
     assert ok2
-    found_down = [c["word"] for c in (res2["pending_claim"]["candidates"] if res2["pending_claim"] else [])]
-    assert "JAZZ" not in found_down
+    found_up = [c["word"] for c in (res2["pending_claim"]["candidates"] if res2["pending_claim"] else [])]
+    assert "JAZZ" not in found_up
 
 
 def test_old_unclaimed_and_already_claimed_cannot_be_retroactively_claimed(eng_dict: WordDictionary) -> None:
@@ -188,9 +196,9 @@ def test_large_board_100x100_coordinates_and_speed(eng_dict: WordDictionary) -> 
     t0 = time.perf_counter()
     rm, room, p1, p2 = _make_room_playing(100, eng_dict)
     code = room["code"]
-    assert rm.place_letter(code, p1["player_id"], 99, 99, "T")[0]
+    assert rm.place_letter(code, p1["player_id"], 97, 99, "T")[0]
     assert rm.place_letter(code, p2["player_id"], 98, 99, "E")[0]
-    ok, _, d, _ = rm.place_letter(code, p1["player_id"], 97, 99, "A")
+    ok, _, d, _ = rm.place_letter(code, p1["player_id"], 99, 99, "A")
     dt_ms = (time.perf_counter() - t0) * 1000.0
     assert ok and d["pending_claim"] is not None
     words = {c["word"]: c for c in d["pending_claim"]["candidates"]}
@@ -358,13 +366,13 @@ def test_full_two_player_multiplayer_flow_and_reconnection() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_manual_pope_g5_g8_bottom_to_top_and_reverse_normalization(eng_dict: WordDictionary) -> None:
-    """Case 1, 5, 6: Select G5, G6, G7, G8 (reverse of bottom-to-top) -> normalizes to POPE (+4 pts)."""
+def test_manual_pope_g5_g8_top_to_bottom_and_reverse_rejected(eng_dict: WordDictionary) -> None:
+    """Manual Top -> Bottom G5->G8 validates and claims POPE (+4 pts), while reversed G8->G5 is rejected."""
     rm, room, p1, p2 = _make_room_playing(10, eng_dict)
     code = room["code"]
-    # Populate G8=P, G7=O, G6=P, G5=E (col=6 is 'G', rows 7,6,5,4 are '8','7','6','5')
+    # Populate G5=P, G6=O, G7=P, G8=E (col=6 is 'G', rows 4,5,6,7 are '5','6','7','8')
     # Skip any auto-pending claims (e.g. POP) so POPE remains unclaimed on the board
-    placements = [(7, 6, "P"), (6, 6, "O"), (5, 6, "P"), (4, 6, "E")]
+    placements = [(4, 6, "P"), (5, 6, "O"), (6, 6, "P"), (7, 6, "E")]
     for idx, (r, c, ch) in enumerate(placements):
         pid = p1["player_id"] if idx % 2 == 0 else p2["player_id"]
         ok, _, d, _ = rm.place_letter(code, pid, r, c, ch)
@@ -375,7 +383,13 @@ def test_manual_pope_g5_g8_bottom_to_top_and_reverse_normalization(eng_dict: Wor
     active_pid = room["game"]["current_turn_player_id"]
     active_p = p1 if p1["player_id"] == active_pid else p2
 
-    # Select in top-to-bottom order G5, G6, G7, G8 (reverse of bottom->top reading direction)
+    # Bottom->Top reverse order G8, G7, G6, G5 must be REJECTED
+    g8_to_g5 = [[7, 6], [6, 6], [5, 6], [4, 6]]
+    ok_rev, msg_rev, _ = rm.validate_manual_word(code, active_pid, g8_to_g5)
+    assert not ok_rev and "Bottom → Top" in msg_rev
+    assert not rm.claim_manual_word(code, active_pid, g8_to_g5)[0]
+
+    # Top->Bottom order G5, G6, G7, G8 must be ACCEPTED as POPE (+4 pts)
     g5_to_g8 = [[4, 6], [5, 6], [6, 6], [7, 6]]
     ok_val, msg_val, res_val = rm.validate_manual_word(code, active_pid, g5_to_g8)
     assert ok_val, msg_val
@@ -383,7 +397,8 @@ def test_manual_pope_g5_g8_bottom_to_top_and_reverse_normalization(eng_dict: Wor
     assert res_val["length"] == 4
     assert res_val["score"] == 4
     assert res_val["direction"] == "V"
-    assert res_val["cells"] == [[7, 6], [6, 6], [5, 6], [4, 6]]
+    assert res_val["direction_label"] == "Top → Bottom"
+    assert res_val["cells"] == [[4, 6], [5, 6], [6, 6], [7, 6]]
 
     # Score does NOT change until Claim Word confirms
     assert active_p["score"] == 0
@@ -427,11 +442,16 @@ def test_manual_validation_rejects_gaps_empty_diagonal_non_dict_and_duplicates(e
     ok_nd, msg_nd, _ = rm.validate_manual_word(code, pid, [[2, 0], [2, 1], [2, 2]])
     assert not ok_nd and msg_nd == "Not a valid dictionary word."
 
-    # Case 4 & 6: Horizontal reverse selection (E3, D3, C3 = A,E,T -> normalized Left->Right T,E,A) -> valid TEA!
-    ok_h, _, res_h = rm.validate_manual_word(code, pid, [[2, 3], [2, 2], [2, 1]])
+    # Case 4 & 6: Horizontal reverse selection (D3, C3, B3 = A,E,T -> Right->Left) MUST BE REJECTED
+    ok_rtl, msg_rtl, _ = rm.validate_manual_word(code, pid, [[2, 3], [2, 2], [2, 1]])
+    assert not ok_rtl and "Right → Left" in msg_rtl
+    assert not rm.claim_manual_word(code, pid, [[2, 3], [2, 2], [2, 1]])[0]
+
+    # Forward Left->Right selection (B3, C3, D3 = T,E,A) -> valid TEA!
+    ok_h, _, res_h = rm.validate_manual_word(code, pid, [[2, 1], [2, 2], [2, 3]])
     assert ok_h and res_h["word"] == "TEA" and res_h["score"] == 3
     p_first = next(p for p in room["players"] if p["player_id"] == pid)
-    assert rm.claim_manual_word(code, pid, [[2, 3], [2, 2], [2, 1]])[0]
+    assert rm.claim_manual_word(code, pid, [[2, 1], [2, 2], [2, 3]])[0]
     assert p_first["score"] == 3
 
     # Case 10: Attempt claiming a second time by holding turn_number back / wrong turn -> rejected
@@ -471,8 +491,8 @@ def test_manual_claim_syncs_across_two_websockets_without_leaking_selection() ->
                 await _recv_until(ws1, lambda m: m.get("type") == "room_state" and m["room"]["status"] == "playing")
                 await _recv_until(ws2, lambda m: m.get("type") == "room_state" and m["room"]["status"] == "playing")
 
-                # Place G8=P, G7=O, G6=P, G5=E skipping auto-claims
-                steps = [(p1_id, ws1, 7, 6, "P", "s1"), (p2_id, ws2, 6, 6, "O", "s2"), (p1_id, ws1, 5, 6, "P", "s3"), (p2_id, ws2, 4, 6, "E", "s4")]
+                # Place G5=P, G6=O, G7=P, G8=E skipping auto-claims
+                steps = [(p1_id, ws1, 4, 6, "P", "s1"), (p2_id, ws2, 5, 6, "O", "s2"), (p1_id, ws1, 6, 6, "P", "s3"), (p2_id, ws2, 7, 6, "E", "s4")]
                 for _pid, ws_cur, r, c, ch, mid in steps:
                     await ws_cur.send(json.dumps({"action": "place_letter", "row": r, "col": c, "letter": ch, "client_move_id": mid}))
                     st_msg = await _recv_until(ws_cur, lambda m: m.get("type") == "room_state" and m["room"]["game"]["board"][r][c] == ch)
@@ -776,6 +796,178 @@ def test_coordinate_claim_ownership_and_auto_discard_contained_words(eng_dict: W
     assert ok_fin and d_fin["pending_claim"] is not None
     ten_fin = next(c for c in d_fin["pending_claim"]["candidates"] if c["word"] == "TEN")
     assert rm.claim_word(code, pid_fin, ten_fin["instance_id"])[0]
+
+
+def test_direction_matrix_and_reproduce_one_e6_to_e4_rejected(eng_dict: WordDictionary) -> None:
+    """Reproduce ONE E6->E4 rejection and verify every required direction check via backend and WebSocket."""
+    rm, room, p1, p2 = _make_room_playing(10, eng_dict)
+    code = room["code"]
+
+    # Helper to place tiles skipping auto-claims so we test exact manual/direct requests
+    def put(r: int, c: int, ch: str) -> None:
+        pid = room["game"]["current_turn_player_id"]
+        ok, _, d, _ = rm.place_letter(code, pid, r, c, ch)
+        assert ok
+        if d["pending_claim"] is not None:
+            assert rm.claim_word(code, pid, "__SKIP__")[0]
+
+    # Required direction matrix setup:
+    # A1..C1 = C A T (row 0, cols 0..2)
+    put(0, 0, "C")
+    put(0, 1, "A")
+    put(0, 2, "T")
+    # A2=A, A3=R -> A1->A2->A3 = CAR (col 0, rows 0..2)
+    put(1, 0, "A")
+    put(2, 0, "R")
+    # Diagonal B2=A, C3=T (with A1=C)
+    put(1, 1, "A")
+    put(2, 2, "N")
+    # C2=E, C3 already N -> C1->C2->C3 = TEN (col 2, rows 0..2)
+    put(1, 2, "E")
+    # Also horizontal R-A-C at F1..H1 (row 0, cols 5..7) so H1->G1->F1 would spell CAR backwards
+    put(0, 5, "R")
+    put(0, 6, "A")
+    put(0, 7, "C")
+
+    # Exact E6 -> E4 ONE reproduction: E6='O' (5,4), E5='N' (4,4), E4='E' (3,4)
+    put(5, 4, "O")
+    put(4, 4, "N")
+    pid_e4 = room["game"]["current_turn_player_id"]
+    ok_e4, _, d_e4, _ = rm.place_letter(code, pid_e4, 3, 4, "E")
+    assert ok_e4
+    assert not any(c["word"] == "ONE" for c in (d_e4["pending_claim"]["candidates"] if d_e4["pending_claim"] else []))
+    if d_e4["pending_claim"] is not None:
+        rm.claim_word(code, pid_e4, "__SKIP__")
+
+    # Also Top -> Bottom ONE at G4='O' (3,6), G5='N' (4,6), G6='E' (5,6)
+    put(3, 6, "O")
+    put(4, 6, "N")
+    put(5, 6, "E")
+
+    pid = room["game"]["current_turn_player_id"]
+
+    # Forbidden selections via direct backend calls (must ALL be rejected)
+    # 1. C1 -> B1 -> A1 (Right -> Left)
+    ok_rtl, msg_rtl, _ = rm.validate_manual_word(code, pid, [[0, 2], [0, 1], [0, 0]])
+    assert not ok_rtl and "Right → Left" in msg_rtl
+    assert not rm.claim_manual_word(code, pid, [[0, 2], [0, 1], [0, 0]])[0]
+
+    # 2. H1 -> G1 -> F1 (Right -> Left spelling CAR backwards)
+    ok_rev_word, _, _ = rm.validate_manual_word(code, pid, [[0, 7], [0, 6], [0, 5]])
+    assert not ok_rev_word
+    assert not rm.claim_manual_word(code, pid, [[0, 7], [0, 6], [0, 5]])[0]
+
+    # 3. A3 -> A2 -> A1 (Bottom -> Top)
+    ok_btt, msg_btt, _ = rm.validate_manual_word(code, pid, [[2, 0], [1, 0], [0, 0]])
+    assert not ok_btt and "Bottom → Top" in msg_btt
+    assert not rm.claim_manual_word(code, pid, [[2, 0], [1, 0], [0, 0]])[0]
+
+    # 4. E6 -> E5 -> E4 (Reproduces ONE Bottom -> Top failure) -> REJECT
+    e6_to_e4 = [[5, 4], [4, 4], [3, 4]]
+    ok_one_rev, msg_one_rev, _ = rm.validate_manual_word(code, pid, e6_to_e4)
+    assert not ok_one_rev and "Bottom → Top" in msg_one_rev
+    ok_one_claim, _, _, _ = rm.claim_manual_word(code, pid, e6_to_e4)
+    assert not ok_one_claim
+
+    # 5. A1 -> B2 -> C3 (Diagonal) -> REJECT
+    ok_diag, msg_diag, _ = rm.validate_manual_word(code, pid, [[0, 0], [1, 1], [2, 2]])
+    assert not ok_diag and "straight" in msg_diag.lower()
+
+    # Accepted selections (each on a valid turn)
+    # A1 -> B1 -> C1 (CAT, Left -> Right) -> ACCEPT
+    ok_cat, _, res_cat = rm.validate_manual_word(code, pid, [[0, 0], [0, 1], [0, 2]])
+    assert ok_cat and res_cat["word"] == "CAT" and res_cat["direction_label"] == "Left → Right"
+    assert rm.claim_manual_word(code, pid, [[0, 0], [0, 1], [0, 2]])[0]
+
+    # C1 already claimed; test A1..A3 in separate test room or unused col for A1->A2->A3 & C1->C2->C3,
+    # AND test direct WebSocket rejection of reversed submissions + Top->Bottom G4->G6 ONE claim!
+    pid2 = room["game"]["current_turn_player_id"]
+    ok_g6_g4, msg_g6_g4, _ = rm.validate_manual_word(code, pid2, [[5, 6], [4, 6], [3, 6]])
+    assert not ok_g6_g4 and "Bottom → Top" in msg_g6_g4
+
+    ok_g4_g6, _, res_one = rm.validate_manual_word(code, pid2, [[3, 6], [4, 6], [5, 6]])
+    assert ok_g4_g6 and res_one["word"] == "ONE" and res_one["direction_label"] == "Top → Bottom" and res_one["score"] == 3
+    assert rm.claim_manual_word(code, pid2, [[3, 6], [4, 6], [5, 6]])[0]
+
+    # Live WebSocket server test verifying A1->B1->C1, A1->A2->A3, C1->C2->C3 ACCEPT and all reversed/diagonal REJECT
+    tmp = tempfile.mkdtemp(prefix="scribble_dir_ws_")
+    with _ServerRunner(tmp, port=8064) as env:
+        base = f"http://127.0.0.1:{env.port}"
+        ws_base = f"ws://127.0.0.1:{env.port}"
+        _, c_res = _http_post(f"{base}/api/rooms", {"player_name": "Host", "board_size": 10})
+        wcode = c_res["code"]
+        hid, htok = c_res["player_id"], c_res["player_token"]
+        _, j_res = _http_post(f"{base}/api/rooms/join", {"code": wcode, "player_name": "Guest"})
+        gid, gtok = j_res["player_id"], j_res["player_token"]
+
+        async def _ws_checks() -> None:
+            async with websockets.connect(f"{ws_base}/ws/{wcode}?player_id={hid}&token={htok}") as ws1, websockets.connect(f"{ws_base}/ws/{wcode}?player_id={gid}&token={gtok}") as ws2:
+                await _recv_until(ws1, lambda m: m.get("type") == "room_state" and sum(1 for p in m["room"]["players"] if p["connected"]) == 2)
+                await ws1.send(json.dumps({"action": "start_game"}))
+                await _recv_until(ws1, lambda m: m.get("type") == "room_state" and m["room"]["status"] == "playing")
+
+                tiles = [
+                    # A1..C1 = CAT
+                    (0, 0, "C"), (0, 1, "A"), (0, 2, "T"),
+                    # A2=A, A3=R -> A1->A2->A3 = CAR (use D1..D3 = CAR so A1 isn't already owned when claiming both)
+                    (0, 3, "C"), (1, 3, "A"), (2, 3, "R"),
+                    # C2=E, C3=N (use E1..E3 = TEN so C1 isn't already owned) -> WAIT also put A2=A, A3=R on board
+                    (1, 0, "A"), (2, 0, "R"),
+                    # C1..C3 at F1..F3 = TEN and E6='O', E5='N', E4='E'
+                    (5, 4, "O"), (4, 4, "N"), (3, 4, "E"),
+                    # Diagonal B2=A, C3=N (for A1->B2->C3)
+                    (1, 1, "A"), (2, 2, "N"),
+                ]
+                ws_pair = [(hid, ws1), (gid, ws2)]
+                turn_idx = 0
+                for idx, (rr, cc, ch) in enumerate(tiles):
+                    _pid, wsc = ws_pair[turn_idx % 2]
+                    await wsc.send(json.dumps({"action": "place_letter", "row": rr, "col": cc, "letter": ch, "client_move_id": f"dm{idx}"}))
+                    st = await _recv_until(wsc, lambda m: m.get("type") == "room_state" and m["room"]["game"]["board"][rr][cc] == ch)
+                    if st["room"]["game"]["pending_claim"] is not None:
+                        await wsc.send(json.dumps({"action": "skip_claim"}))
+                        await _recv_until(ws1, lambda m: m.get("type") == "room_state" and m["room"]["game"]["pending_claim"] is None)
+                        await _recv_until(ws2, lambda m: m.get("type") == "room_state" and m["room"]["game"]["pending_claim"] is None)
+                    turn_idx += 1
+
+                # Active player over WS is ws2 (Guest) since 13 moves played (0-indexed turns: 13 -> Guest)
+                act_ws = ws2
+                # Direct WS rejections for reversed & diagonal
+                for bad_cells in [
+                    [[0, 2], [0, 1], [0, 0]],  # C1 -> B1 -> A1
+                    [[2, 0], [1, 0], [0, 0]],  # A3 -> A2 -> A1
+                    [[0, 0], [1, 1], [2, 2]],  # A1 -> B2 -> C3
+                    [[5, 4], [4, 4], [3, 4]],  # E6 -> E5 -> E4 (ONE)
+                ]:
+                    await act_ws.send(json.dumps({"action": "validate_manual_word", "cells": bad_cells}))
+                    rv = await _recv_until(act_ws, lambda m: m.get("type") == "manual_validation")
+                    assert rv["ok"] is False
+                    await act_ws.send(json.dumps({"action": "claim_manual_word", "cells": bad_cells}))
+                    err = await _recv_until(act_ws, lambda m: m.get("type") == "error")
+                    assert err["message"]
+
+                # Validate A1 -> A2 -> A3 (CAR) ACCEPT, A1 -> B1 -> C1 (CAT) ACCEPT
+                await act_ws.send(json.dumps({"action": "validate_manual_word", "cells": [[0, 0], [1, 0], [2, 0]]}))
+                v_a1_a3 = await _recv_until(act_ws, lambda m: m.get("type") == "manual_validation")
+                assert v_a1_a3["ok"] is True and v_a1_a3["word"] == "CAR" and v_a1_a3["direction_label"] == "Top → Bottom"
+
+                await act_ws.send(json.dumps({"action": "validate_manual_word", "cells": [[0, 0], [0, 1], [0, 2]]}))
+                v_a1_c1 = await _recv_until(act_ws, lambda m: m.get("type") == "manual_validation")
+                assert v_a1_c1["ok"] is True and v_a1_c1["word"] == "CAT" and v_a1_c1["direction_label"] == "Left → Right"
+
+                # Claim A1 -> B1 -> C1 (CAT) over WS -> broadcast to both clients
+                await act_ws.send(json.dumps({"action": "claim_manual_word", "cells": [[0, 0], [0, 1], [0, 2]]}))
+                claimed_st = await _recv_until(ws1, lambda m: m.get("type") == "room_state" and len(m["room"]["game"]["claimed_words"]) == 1)
+                assert claimed_st["room"]["game"]["claimed_words"][0]["word"] == "CAT"
+                assert claimed_st["room"]["game"]["claimed_words"][0]["direction_label"] == "Left → Right"
+
+                # Next player (ws1 / Host) claims D1 -> D2 -> D3 (Top -> Bottom CAR) over WS
+                await ws1.send(json.dumps({"action": "claim_manual_word", "cells": [[0, 3], [1, 3], [2, 3]]}))
+                claimed2 = await _recv_until(ws2, lambda m: m.get("type") == "room_state" and len(m["room"]["game"]["claimed_words"]) == 2)
+                assert claimed2["room"]["game"]["claimed_words"][1]["word"] == "CAR"
+                assert claimed2["room"]["game"]["claimed_words"][1]["direction_label"] == "Top → Bottom"
+
+        asyncio.run(_ws_checks())
 
 
 

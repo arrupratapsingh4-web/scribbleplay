@@ -455,7 +455,7 @@
             <div class="manual-mini-card">
               <span class="step-badge">2</span>
               <strong>Form Valid Words</strong>
-              <p>Connect letters continuously horizontally (L→R) or vertically (Bottom→Top).</p>
+              <p>Connect letters continuously horizontally (L→R) or vertically (Top→Bottom).</p>
             </div>
             <div class="manual-mini-card">
               <span class="step-badge">3</span>
@@ -503,14 +503,14 @@
         <section class="manual-section hidden" data-step="2">
           <h3>Making Valid Words</h3>
           <ul class="manual-list">
-            <li><strong>Two valid directions only:</strong> Horizontal <strong>Left → Right</strong> and Vertical <strong>Bottom → Top</strong>.</li>
-            <li><strong>Top → Bottom is NOT valid:</strong> Vertical words must read strictly upwards (e.g. row 8 up to row 5).</li>
+            <li><strong>Two valid directions only:</strong> Horizontal <strong>Left → Right (+X)</strong> and Vertical <strong>Top → Bottom (−Y)</strong>.</li>
+            <li><strong>Right → Left &amp; Bottom → Top are NOT valid:</strong> Horizontal words must read strictly Left → Right, and vertical words must read strictly downwards (e.g. row 5 down to row 8).</li>
             <li><strong>No diagonals &amp; no gaps:</strong> Every letter in the word must sit side-by-side continuously in one row or column.</li>
             <li><strong>Dictionary &amp; length:</strong> Words must exist in ScribblePlay's <strong>172,823-word English dictionary</strong> and meet the room's minimum word length (default <strong>3 letters</strong>, configurable 2–10; max 24).</li>
           </ul>
           <div class="manual-example-grid cols-2">
             <div class="manual-mini-card good">
-              <div class="example-label good">✓ Horizontal (L→R) &amp; Vertical (Bottom→Top)</div>
+              <div class="example-label good">✓ Horizontal (L→R) &amp; Vertical (Top→Bottom)</div>
               <div class="mini-boards-pair">
                 <div class="mini-board" style="--cols:4">
                   <span class="mb-h"></span><span class="mb-h">A</span><span class="mb-h">B</span><span class="mb-h">C</span>
@@ -518,13 +518,13 @@
                 </div>
                 <div class="mini-board" style="--cols:2">
                   <span class="mb-h"></span><span class="mb-h">G</span>
-                  <span class="mb-h">5</span><span class="mb-cell valid">E</span>
-                  <span class="mb-h">6</span><span class="mb-cell valid">P</span>
-                  <span class="mb-h">7</span><span class="mb-cell valid">O</span>
-                  <span class="mb-h">8</span><span class="mb-cell valid">P</span>
+                  <span class="mb-h">5</span><span class="mb-cell valid">P</span>
+                  <span class="mb-h">6</span><span class="mb-cell valid">O</span>
+                  <span class="mb-h">7</span><span class="mb-cell valid">P</span>
+                  <span class="mb-h">8</span><span class="mb-cell valid">E</span>
                 </div>
               </div>
-              <p><strong>A1→C1</strong> spells <strong>TEA</strong> ✓ &nbsp;|&nbsp; <strong>G8→G5</strong> spells <strong>POPE</strong> ✓</p>
+              <p><strong>A1→C1</strong> spells <strong>TEA</strong> ✓ &nbsp;|&nbsp; <strong>G5→G8</strong> spells <strong>POPE</strong> ✓</p>
             </div>
             <div class="manual-mini-card bad">
               <div class="example-label bad">✕ Diagonal &amp; Gap Rejected</div>
@@ -552,14 +552,14 @@
             ScribblePlay gives you two ways to claim a word on your turn: <strong>automatic detection popup</strong> right after placing a completing letter, or <strong>Select Word mode</strong> to manually pick any unclaimed word currently on the board.
           </p>
           <ol class="manual-steps-list">
-            <li><span class="step-num">1</span><div><strong>Select the letters:</strong> Switch to <strong>Select Word</strong> and tap the occupied cells forming your word (tap again to deselect, or use reverse order — the server normalizes direction).</div></li>
+            <li><span class="step-num">1</span><div><strong>Select the letters:</strong> Switch to <strong>Select Word</strong> and tap occupied cells in reading order (Left → Right or Top → Bottom; tap again to deselect).</div></li>
             <li><span class="step-num">2</span><div><strong>Dictionary check:</strong> Click <strong>Validate Word</strong>. The server verifies the combined letters form an exact word in the dictionary and haven't already been claimed.</div></li>
-            <li><span class="step-num">3</span><div><strong>Geometry &amp; continuity check:</strong> The server verifies all cells are occupied, continuous without gaps, in a straight Left→Right or Bottom→Top line, and meet minimum length.</div></li>
+            <li><span class="step-num">3</span><div><strong>Geometry &amp; continuity check:</strong> The server verifies all cells are occupied, continuous without gaps, in strict Left→Right or Top→Bottom order, and meet minimum length.</div></li>
             <li><span class="step-num">4</span><div><strong>Unlock Claim Word:</strong> If all checks pass, the floating preview turns green and reveals the <strong>Claim Word</strong> button with exact points.</div></li>
             <li><span class="step-num">5</span><div><strong>Award points &amp; advance turn:</strong> Click <strong>Claim Word</strong> — your score updates live for every player and the turn passes to the next player.</div></li>
           </ol>
           <div class="manual-callout">
-            <strong>Example Flow (G5–G8):</strong> Tap <strong>G5(E), G6(P), G7(O), G8(P)</strong> → server normalizes Bottom→Top into <strong>POPE</strong> → shows <em>"POPE — 4 letters (+4 pts) • Bottom → Top"</em> → click <strong>Claim Word</strong> → <strong>+4 pts</strong>!
+            <strong>Example Flow (G5→G8):</strong> Tap <strong>G5(P), G6(O), G7(P), G8(E)</strong> → server validates Top→Bottom <strong>POPE</strong> → shows <em>"POPE — 4 letters (+4 pts) • Top → Bottom"</em> → click <strong>Claim Word</strong> → <strong>+4 pts</strong>!
           </div>
         </section>
 

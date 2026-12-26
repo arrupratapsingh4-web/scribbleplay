@@ -5,9 +5,9 @@ Rules implemented:
 - Columns A, B, C, ..., Z, AA, AB...; rows 1, 2, 3...
 - One uppercase letter A-Z per empty cell; occupied cells cannot be overwritten.
 - Contiguous valid word detection strictly in two directions covering the newly placed cell:
-  * Horizontal: Left -> Right (col increasing)
-  * Vertical: Bottom -> Top (row decreasing)
-  * No diagonals.
+  * Horizontal: Left -> Right (col increasing, +X axis)
+  * Vertical: Top -> Bottom (row increasing downwards, -Y axis)
+  * No Right -> Left, no Bottom -> Top, no diagonals.
 - Multiple overlapping/simultaneous words detected on placement; player chooses at most ONE word
   to claim on that turn (1 point per letter), or skips claiming. No retroactive claims later.
 """
@@ -172,8 +172,8 @@ def find_newly_completed_words(
 ) -> list[dict[str, Any]]:
     """Detect all valid contiguous word fragments newly completed by placing a letter at (row, col).
 
-    Only checks Horizontal (left -> right) and Vertical (bottom -> top) fragments that actually
-    include (row, col) and use zero coordinates already claimed by another word.
+    Only checks Horizontal (Left -> Right, +X) and Vertical (Top -> Bottom, -Y) fragments that
+    actually include (row, col) and use zero coordinates already claimed by another word.
     """
     claimed = set(claimed_signatures)
     owned = set(claimed_coords or ())
@@ -209,16 +209,16 @@ def find_newly_completed_words(
                 }
             )
 
-    # 2. Vertical: Bottom -> Top (row decreasing)
+    # 2. Vertical: Top -> Bottom (row increasing downwards, -Y axis)
     r_top, r_bottom = _find_contiguous_vertical_span(board, row, col)
-    for start_r in range(row, r_bottom + 1):
-        min_top = max(r_top, start_r - max_word_length + 1)
-        max_top = min(row, start_r - min_word_length + 1)
-        for end_r in range(max_top, min_top - 1, -1):
-            word = "".join(board[rr][col] for rr in range(start_r, end_r - 1, -1))
+    for start_r in range(r_top, row + 1):
+        min_end = max(row, start_r + min_word_length - 1)
+        max_end = min(r_bottom, start_r + max_word_length - 1)
+        for end_r in range(min_end, max_end + 1):
+            word = "".join(board[rr][col] for rr in range(start_r, end_r + 1))
             if not dictionary.is_valid_word(word, min_length=min_word_length):
                 continue
-            if any((rr, col) in owned for rr in range(start_r, end_r - 1, -1)):
+            if any((rr, col) in owned for rr in range(start_r, end_r + 1)):
                 continue
             sig = f"V:{col}:{start_r}:{end_r}:{word}"
             if sig in claimed or sig in seen_sigs:
@@ -231,9 +231,9 @@ def find_newly_completed_words(
                     "score": len(word),
                     "length": len(word),
                     "direction": "V",
-                    "direction_label": "Bottom → Top",
+                    "direction_label": "Top → Bottom",
                     "coord_range": f"{coord_label(start_r, col)} → {coord_label(end_r, col)}",
-                    "cells": [[rr, col] for rr in range(start_r, end_r - 1, -1)],
+                    "cells": [[rr, col] for rr in range(start_r, end_r + 1)],
                 }
             )
 
@@ -517,8 +517,9 @@ def validate_manual_selection(
 ) -> tuple[bool, str, dict[str, Any]]:
     """Server-authoritative validation for manually selected board cells.
 
-    Normalizes reverse selection order to Left->Right (horizontal) or Bottom->Top (vertical)
-    and checks occupancy, straight consecutive line, min length, dictionary, and duplicates.
+    Enforces strict coordinate reading order: Horizontal Left -> Right (increasing columns)
+    or Vertical Top -> Bottom (increasing rows downwards), plus occupancy, continuity,
+    min/max length, dictionary membership, and coordinate-ownership non-overlap.
     """
     if room.get("status") != "playing":
         return False, "Game is not currently active.", {"reason": "not_playing"}
@@ -543,7 +544,7 @@ def validate_manual_selection(
     min_len = int(rules.get("min_word_length", 3))
     max_len = int(rules.get("max_word_length", 24))
 
-    unique_coords: list[tuple[int, int]] = []
+    coords: list[tuple[int, int]] = []
     seen_coords: set[tuple[int, int]] = set()
     for pair in cells:
         if not isinstance(pair, (list, tuple)) or len(pair) != 2:
@@ -555,58 +556,83 @@ def validate_manual_selection(
             return False, "Invalid cell coordinates.", {"reason": "invalid_coords"}
         if not (0 <= r < bsize and 0 <= c < bsize):
             return False, f"Selected cell is outside the {bsize}x{bsize} board.", {"reason": "out_of_bounds"}
-        if (r, c) not in seen_coords:
-            seen_coords.add((r, c))
-            unique_coords.append((r, c))
+        if (r, c) in seen_coords:
+            return False, "Duplicate cell in selection.", {"reason": "duplicate_cell"}
+        seen_coords.add((r, c))
+        coords.append((r, c))
 
     # 1. Every selected cell must be occupied
-    for r, c in unique_coords:
+    for r, c in coords:
         if board[r][c] == ".":
             return False, "A selected cell is empty.", {"reason": "empty_cell"}
 
     # 2. Straight horizontal or vertical line (diagonal forbidden)
-    distinct_rows = {r for r, _ in unique_coords}
-    distinct_cols = {c for _, c in unique_coords}
+    distinct_rows = {r for r, _ in coords}
+    distinct_cols = {c for _, c in coords}
     is_horizontal = len(distinct_rows) == 1
     is_vertical = len(distinct_cols) == 1
 
     if not (is_horizontal or is_vertical):
         return False, "Letters must be in a straight horizontal or vertical line.", {"reason": "not_straight_line"}
 
-    # Single-cell special case vs multi-cell consecutive check
-    if len(unique_coords) < min_len:
+    if len(coords) < min_len:
         return False, f"Word must be at least {min_len} letters long.", {"reason": "too_short"}
-    if len(unique_coords) > max_len:
+    if len(coords) > max_len:
         return False, f"Word cannot exceed {max_len} letters.", {"reason": "too_long"}
 
+    # 3. Consecutive continuity and strict permitted reading direction (+X Left->Right or -Y Top->Bottom)
     if is_horizontal:
-        fixed_row = unique_coords[0][0]
-        cols_sorted = sorted(c for _, c in unique_coords)
-        if cols_sorted[-1] - cols_sorted[0] + 1 != len(cols_sorted):
+        fixed_row = coords[0][0]
+        cols_seq = [c for _, c in coords]
+        cols_sorted = sorted(cols_seq)
+        if cols_sorted[-1] - cols_sorted[0] + 1 != len(cols_seq):
             return False, "Selected cells are not consecutive.", {"reason": "not_consecutive"}
-        normalized_cells = [[fixed_row, c] for c in cols_sorted]
-        word = "".join(board[fixed_row][c] for c in cols_sorted)
+        expected_ltr = [cols_seq[0] + i for i in range(len(cols_seq))]
+        if cols_seq != expected_ltr:
+            expected_rtl = [cols_seq[0] - i for i in range(len(cols_seq))]
+            if cols_seq == expected_rtl:
+                return False, "Right → Left direction is not allowed. Words must read Left → Right.", {
+                    "reason": "invalid_direction",
+                    "direction_attempted": "right_to_left",
+                }
+            return False, "Letters must be selected in Left → Right order.", {
+                "reason": "invalid_direction",
+                "direction_attempted": "out_of_order",
+            }
+        normalized_cells = [[fixed_row, c] for c in cols_seq]
+        word = "".join(board[fixed_row][c] for c in cols_seq)
         direction = "H"
         direction_label = "Left → Right"
-        coord_range = f"{coord_label(fixed_row, cols_sorted[0])} → {coord_label(fixed_row, cols_sorted[-1])}"
-        cell_seq_key = f"H:{fixed_row}:{cols_sorted[0]}:{cols_sorted[-1]}"
+        coord_range = f"{coord_label(fixed_row, cols_seq[0])} → {coord_label(fixed_row, cols_seq[-1])}"
+        cell_seq_key = f"H:{fixed_row}:{cols_seq[0]}:{cols_seq[-1]}"
     else:
-        fixed_col = unique_coords[0][1]
-        rows_asc = sorted(r for r, _ in unique_coords)
-        if rows_asc[-1] - rows_asc[0] + 1 != len(rows_asc):
+        fixed_col = coords[0][1]
+        rows_seq = [r for r, _ in coords]
+        rows_sorted = sorted(rows_seq)
+        if rows_sorted[-1] - rows_sorted[0] + 1 != len(rows_seq):
             return False, "Selected cells are not consecutive.", {"reason": "not_consecutive"}
-        # Vertical reads strictly Bottom -> Top (row index descending)
-        rows_desc = list(reversed(rows_asc))
-        normalized_cells = [[r, fixed_col] for r in rows_desc]
-        word = "".join(board[r][fixed_col] for r in rows_desc)
+        expected_ttb = [rows_seq[0] + i for i in range(len(rows_seq))]
+        if rows_seq != expected_ttb:
+            expected_btt = [rows_seq[0] - i for i in range(len(rows_seq))]
+            if rows_seq == expected_btt:
+                return False, "Bottom → Top direction is not allowed. Words must read Top → Bottom.", {
+                    "reason": "invalid_direction",
+                    "direction_attempted": "bottom_to_top",
+                }
+            return False, "Letters must be selected in Top → Bottom order.", {
+                "reason": "invalid_direction",
+                "direction_attempted": "out_of_order",
+            }
+        normalized_cells = [[r, fixed_col] for r in rows_seq]
+        word = "".join(board[r][fixed_col] for r in rows_seq)
         direction = "V"
-        direction_label = "Bottom → Top"
-        coord_range = f"{coord_label(rows_desc[0], fixed_col)} → {coord_label(rows_desc[-1], fixed_col)}"
-        cell_seq_key = f"V:{fixed_col}:{rows_desc[0]}:{rows_desc[-1]}"
+        direction_label = "Top → Bottom"
+        coord_range = f"{coord_label(rows_seq[0], fixed_col)} → {coord_label(rows_seq[-1], fixed_col)}"
+        cell_seq_key = f"V:{fixed_col}:{rows_seq[0]}:{rows_seq[-1]}"
 
     sig = f"{cell_seq_key}:{word}"
 
-    # 3. Dictionary validation
+    # 4. Dictionary validation
     if not dictionary.is_valid_word(word, min_length=min_len):
         return False, "Not a valid dictionary word.", {
             "reason": "invalid_dictionary_word",
@@ -614,7 +640,7 @@ def validate_manual_selection(
             "cells": normalized_cells,
         }
 
-    # 4. Coordinate ownership & duplicate sequence check (no coordinate may be reused across claims)
+    # 5. Coordinate ownership & duplicate sequence check (no coordinate may be reused across claims)
     owned = _get_claimed_coords_set(game)
     overlapping = [[r, c] for r, c in normalized_cells if (r, c) in owned]
     if (
