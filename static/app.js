@@ -132,6 +132,16 @@
   const finalStandings = document.getElementById("finalStandings");
   const finishedHomeBtn = document.getElementById("finishedHomeBtn");
 
+  const homeHowToPlayBtn = document.getElementById("homeHowToPlayBtn");
+  const gameHowToPlayBtn = document.getElementById("gameHowToPlayBtn");
+  const manualModal = document.getElementById("manualModal");
+  const closeManualBtn = document.getElementById("closeManualBtn");
+  const manualNavTabs = document.getElementById("manualNavTabs");
+  const manualProgressBar = document.getElementById("manualProgressBar");
+  const manualProgressText = document.getElementById("manualProgressText");
+  const manualPrevBtn = document.getElementById("manualPrevBtn");
+  const manualNextBtn = document.getElementById("manualNextBtn");
+
   const toastEl = document.getElementById("toast");
 
   // App state
@@ -156,6 +166,8 @@
   let confirmCallback = null;
   let toastTimer = null;
   let drawScheduled = false;
+  let manualStep = 0;
+  const MANUAL_TOTAL_STEPS = 6;
   let currentLanUrl = "";
   let currentLanIp = "";
   let networkRefreshTimer = null;
@@ -1520,8 +1532,90 @@
 
   confirmMoveBtn.addEventListener("click", submitPlacement);
 
-  // Physical keyboard support inside game view
+  // ---------- How to Play Manual ----------
+  function renderManualStep(stepIdx) {
+    manualStep = Math.max(0, Math.min(MANUAL_TOTAL_STEPS - 1, Number(stepIdx) || 0));
+    document.querySelectorAll("#manualBody .manual-section").forEach((sec) => {
+      sec.classList.toggle("hidden", Number(sec.dataset.step) !== manualStep);
+    });
+    if (manualNavTabs) {
+      manualNavTabs.querySelectorAll(".manual-tab").forEach((tab) => {
+        const active = Number(tab.dataset.step) === manualStep;
+        tab.classList.toggle("active", active);
+        if (active) {
+          tab.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+        }
+      });
+    }
+    const pct = ((manualStep + 1) / MANUAL_TOTAL_STEPS) * 100;
+    if (manualProgressBar) manualProgressBar.style.width = `${pct.toFixed(2)}%`;
+    if (manualProgressText) manualProgressText.textContent = `Section ${manualStep + 1} of ${MANUAL_TOTAL_STEPS}`;
+    if (manualPrevBtn) manualPrevBtn.disabled = manualStep === 0;
+    if (manualNextBtn) {
+      manualNextBtn.textContent = manualStep === MANUAL_TOTAL_STEPS - 1 ? "Done" : "Next →";
+    }
+    const bodyEl = document.getElementById("manualBody");
+    if (bodyEl) bodyEl.scrollTop = 0;
+  }
+
+  function openManual(startStep = 0) {
+    if (!manualModal) return;
+    renderManualStep(startStep);
+    manualModal.classList.remove("hidden");
+  }
+
+  function closeManual() {
+    if (!manualModal) return;
+    manualModal.classList.add("hidden");
+  }
+
+  if (homeHowToPlayBtn) homeHowToPlayBtn.addEventListener("click", () => openManual(0));
+  if (gameHowToPlayBtn) gameHowToPlayBtn.addEventListener("click", () => openManual(0));
+  if (closeManualBtn) closeManualBtn.addEventListener("click", closeManual);
+  if (manualModal) {
+    manualModal.addEventListener("click", (e) => {
+      if (e.target === manualModal) closeManual();
+    });
+  }
+  if (manualNavTabs) {
+    manualNavTabs.querySelectorAll(".manual-tab").forEach((tab) => {
+      tab.addEventListener("click", () => renderManualStep(Number(tab.dataset.step)));
+    });
+  }
+  if (manualPrevBtn) {
+    manualPrevBtn.addEventListener("click", () => {
+      if (manualStep > 0) renderManualStep(manualStep - 1);
+    });
+  }
+  if (manualNextBtn) {
+    manualNextBtn.addEventListener("click", () => {
+      if (manualStep < MANUAL_TOTAL_STEPS - 1) {
+        renderManualStep(manualStep + 1);
+      } else {
+        closeManual();
+      }
+    });
+  }
+
+  // Physical keyboard support inside game view & manual modal
   window.addEventListener("keydown", (e) => {
+    if (manualModal && !manualModal.classList.contains("hidden")) {
+      if (e.key === "Escape") {
+        closeManual();
+        return;
+      }
+      if (e.key === "ArrowRight" && manualStep < MANUAL_TOTAL_STEPS - 1) {
+        e.preventDefault();
+        renderManualStep(manualStep + 1);
+        return;
+      }
+      if (e.key === "ArrowLeft" && manualStep > 0) {
+        e.preventDefault();
+        renderManualStep(manualStep - 1);
+        return;
+      }
+      return;
+    }
     if (currentView !== "game" || !roomState || roomState.status !== "playing") return;
     if (!confirmModal.classList.contains("hidden") || !claimModal.classList.contains("hidden")) return;
     const tag = document.activeElement?.tagName;

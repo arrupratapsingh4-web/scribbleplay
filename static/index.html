@@ -33,6 +33,16 @@
         </div>
         <h1 class="hero-title">SCRIBBLEPLAY</h1>
         <p class="hero-subtitle">Place letters. Create words. Outsmart your opponents.</p>
+        <div class="hero-manual-row">
+          <button id="homeHowToPlayBtn" type="button" class="btn btn-secondary btn-manual">
+            <svg class="icon-book" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+              <path d="M8 7h8" />
+              <path d="M8 11h6" />
+            </svg>
+            <span>How to Play</span>
+          </button>
+        </div>
       </div>
 
       <div id="resumeBanner" class="surface-card resume-banner hidden">
@@ -250,6 +260,14 @@
         </div>
 
         <div class="topbar-actions">
+          <button id="gameHowToPlayBtn" type="button" class="btn btn-secondary btn-sm btn-manual" title="Open How to Play manual">
+            <svg class="icon-book" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+              <path d="M8 7h8" />
+              <path d="M8 11h6" />
+            </svg>
+            <span>How to Play</span>
+          </button>
           <button id="passTurnBtn" class="btn btn-secondary btn-sm hidden">Pass Turn</button>
           <button id="resetGameBtn" class="btn btn-secondary btn-sm hidden">Reset Board</button>
           <button id="endGameBtn" class="btn btn-danger btn-sm hidden">End Game</button>
@@ -416,6 +434,219 @@
       <div id="finalStandings" class="lobby-players"></div>
       <div class="modal-footer-end">
         <button id="finishedHomeBtn" class="btn btn-primary">Return to Home</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- HOW TO PLAY INTERACTIVE MANUAL MODAL -->
+  <div id="manualModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="manualModalTitle">
+    <div class="modal-card manual-modal">
+      <div class="manual-header">
+        <div class="manual-title-wrap">
+          <span class="manual-icon-badge" aria-hidden="true">
+            <svg class="icon-book" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
+              <path d="M8 7h8" />
+              <path d="M8 11h6" />
+            </svg>
+          </span>
+          <div>
+            <span class="kicker-tag">Official Player Guide</span>
+            <h2 id="manualModalTitle" class="modal-heading">How to Play ScribblePlay</h2>
+          </div>
+        </div>
+        <button id="closeManualBtn" type="button" class="back-link manual-close-btn" aria-label="Close How to Play">✕</button>
+      </div>
+
+      <nav id="manualNavTabs" class="manual-nav" aria-label="Manual sections">
+        <button type="button" class="manual-tab active" data-step="0">A. Objective</button>
+        <button type="button" class="manual-tab" data-step="1">B. Placing Letters</button>
+        <button type="button" class="manual-tab" data-step="2">C. Making Words</button>
+        <button type="button" class="manual-tab" data-step="3">D. Claiming Words</button>
+        <button type="button" class="manual-tab" data-step="4">E. Scoring</button>
+        <button type="button" class="manual-tab" data-step="5">F. Multiplayer</button>
+      </nav>
+
+      <div class="manual-progress-track" aria-hidden="true">
+        <div id="manualProgressBar" class="manual-progress-fill" style="width:16.67%;"></div>
+      </div>
+
+      <div id="manualBody" class="manual-body">
+        <!-- SECTION A: GAME OBJECTIVE -->
+        <section class="manual-section" data-step="0">
+          <h3>Game Objective</h3>
+          <p class="manual-lead">
+            ScribblePlay is a real-time multiplayer word-building arena. Players take turns placing single letters onto a shared square grid (from <strong>6×6</strong> up to <strong>100×100</strong>) and claiming valid English words to outscore opponents before the board fills or the host ends the match.
+          </p>
+          <div class="manual-example-grid cols-3">
+            <div class="manual-mini-card">
+              <span class="step-badge">1</span>
+              <strong>Place 1 Letter</strong>
+              <p>On your turn, pick any empty square and place a single A–Z letter.</p>
+            </div>
+            <div class="manual-mini-card">
+              <span class="step-badge">2</span>
+              <strong>Form Valid Words</strong>
+              <p>Connect letters continuously horizontally (L→R) or vertically (Bottom→Top).</p>
+            </div>
+            <div class="manual-mini-card">
+              <span class="step-badge">3</span>
+              <strong>Claim &amp; Score</strong>
+              <p>Earn 1 point per letter for claiming 1 eligible word per turn.</p>
+            </div>
+          </div>
+          <div class="manual-callout">
+            <strong>Match End &amp; Winner:</strong> The game ends automatically when every cell on the grid is filled, or manually when the host clicks <em>End Game</em>. The player with the highest total score wins (ties share the win).
+          </div>
+        </section>
+
+        <!-- SECTION B: PLACING LETTERS -->
+        <section class="manual-section hidden" data-step="1">
+          <h3>Placing Letters</h3>
+          <ul class="manual-list">
+            <li><strong>One letter per cell:</strong> Each square holds a single uppercase letter (<strong>A–Z</strong>).</li>
+            <li><strong>Permanent tiles:</strong> Once a letter is placed on a cell, it cannot be removed, overwritten, or moved.</li>
+            <li><strong>How to place:</strong> Click or tap an empty cell (or use arrow keys), select a letter from the interactive QWERTY rack or type on your keyboard, then click <strong>Place Letter</strong> (or press <strong>Enter</strong>).</li>
+            <li><strong>Placement rule:</strong> By default, ScribblePlay uses the <strong>Anywhere</strong> placement rule — you can place your letter in any empty cell on the board, even away from existing letters. <em>(Rooms can also be server-configured to require adjacent placement next to existing tiles.)</em></li>
+          </ul>
+          <div class="manual-example-grid cols-2">
+            <div class="manual-mini-card good">
+              <div class="example-label good">✓ Valid Placement</div>
+              <div class="mini-board" style="--cols:4">
+                <span class="mb-h"></span><span class="mb-h">A</span><span class="mb-h">B</span><span class="mb-h">C</span>
+                <span class="mb-h">1</span><span class="mb-cell tile">T</span><span class="mb-cell tile">E</span><span class="mb-cell empty"></span>
+                <span class="mb-h">2</span><span class="mb-cell empty"></span><span class="mb-cell empty"></span><span class="mb-cell target">A</span>
+              </div>
+              <p>Placing <strong>A</strong> into empty cell <strong>C2</strong> succeeds immediately.</p>
+            </div>
+            <div class="manual-mini-card bad">
+              <div class="example-label bad">✕ Locked Cell</div>
+              <div class="mini-board" style="--cols:4">
+                <span class="mb-h"></span><span class="mb-h">A</span><span class="mb-h">B</span><span class="mb-h">C</span>
+                <span class="mb-h">1</span><span class="mb-cell blocked">T</span><span class="mb-cell tile">E</span><span class="mb-cell empty"></span>
+                <span class="mb-h">2</span><span class="mb-cell empty"></span><span class="mb-cell empty"></span><span class="mb-cell empty"></span>
+              </div>
+              <p>Cell <strong>A1</strong> already contains <strong>T</strong> — occupied cells are locked.</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- SECTION C: MAKING WORDS -->
+        <section class="manual-section hidden" data-step="2">
+          <h3>Making Valid Words</h3>
+          <ul class="manual-list">
+            <li><strong>Two valid directions only:</strong> Horizontal <strong>Left → Right</strong> and Vertical <strong>Bottom → Top</strong>.</li>
+            <li><strong>Top → Bottom is NOT valid:</strong> Vertical words must read strictly upwards (e.g. row 8 up to row 5).</li>
+            <li><strong>No diagonals &amp; no gaps:</strong> Every letter in the word must sit side-by-side continuously in one row or column.</li>
+            <li><strong>Dictionary &amp; length:</strong> Words must exist in ScribblePlay's <strong>172,823-word English dictionary</strong> and meet the room's minimum word length (default <strong>3 letters</strong>, configurable 2–10; max 24).</li>
+          </ul>
+          <div class="manual-example-grid cols-2">
+            <div class="manual-mini-card good">
+              <div class="example-label good">✓ Horizontal (L→R) &amp; Vertical (Bottom→Top)</div>
+              <div class="mini-boards-pair">
+                <div class="mini-board" style="--cols:4">
+                  <span class="mb-h"></span><span class="mb-h">A</span><span class="mb-h">B</span><span class="mb-h">C</span>
+                  <span class="mb-h">1</span><span class="mb-cell valid">T</span><span class="mb-cell valid">E</span><span class="mb-cell valid">A</span>
+                </div>
+                <div class="mini-board" style="--cols:2">
+                  <span class="mb-h"></span><span class="mb-h">G</span>
+                  <span class="mb-h">5</span><span class="mb-cell valid">E</span>
+                  <span class="mb-h">6</span><span class="mb-cell valid">P</span>
+                  <span class="mb-h">7</span><span class="mb-cell valid">O</span>
+                  <span class="mb-h">8</span><span class="mb-cell valid">P</span>
+                </div>
+              </div>
+              <p><strong>A1→C1</strong> spells <strong>TEA</strong> ✓ &nbsp;|&nbsp; <strong>G8→G5</strong> spells <strong>POPE</strong> ✓</p>
+            </div>
+            <div class="manual-mini-card bad">
+              <div class="example-label bad">✕ Diagonal &amp; Gap Rejected</div>
+              <div class="mini-boards-pair">
+                <div class="mini-board" style="--cols:4">
+                  <span class="mb-h"></span><span class="mb-h">A</span><span class="mb-h">B</span><span class="mb-h">C</span>
+                  <span class="mb-h">1</span><span class="mb-cell invalid">C</span><span class="mb-cell empty"></span><span class="mb-cell empty"></span>
+                  <span class="mb-h">2</span><span class="mb-cell empty"></span><span class="mb-cell invalid">A</span><span class="mb-cell empty"></span>
+                  <span class="mb-h">3</span><span class="mb-cell empty"></span><span class="mb-cell empty"></span><span class="mb-cell invalid">T</span>
+                </div>
+                <div class="mini-board" style="--cols:4">
+                  <span class="mb-h"></span><span class="mb-h">A</span><span class="mb-h">B</span><span class="mb-h">C</span>
+                  <span class="mb-h">1</span><span class="mb-cell invalid">T</span><span class="mb-cell empty gap">□</span><span class="mb-cell invalid">A</span>
+                </div>
+              </div>
+              <p>Diagonal (<strong>A1-B2-C3</strong>) and empty gap (<strong>B1 empty</strong>) are invalid.</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- SECTION D: CLAIMING WORDS -->
+        <section class="manual-section hidden" data-step="3">
+          <h3>Claiming Words</h3>
+          <p class="manual-lead">
+            ScribblePlay gives you two ways to claim a word on your turn: <strong>automatic detection popup</strong> right after placing a completing letter, or <strong>Select Word mode</strong> to manually pick any unclaimed word currently on the board.
+          </p>
+          <ol class="manual-steps-list">
+            <li><span class="step-num">1</span><div><strong>Select the letters:</strong> Switch to <strong>Select Word</strong> and tap the occupied cells forming your word (tap again to deselect, or use reverse order — the server normalizes direction).</div></li>
+            <li><span class="step-num">2</span><div><strong>Dictionary check:</strong> Click <strong>Validate Word</strong>. The server verifies the combined letters form an exact word in the dictionary and haven't already been claimed.</div></li>
+            <li><span class="step-num">3</span><div><strong>Geometry &amp; continuity check:</strong> The server verifies all cells are occupied, continuous without gaps, in a straight Left→Right or Bottom→Top line, and meet minimum length.</div></li>
+            <li><span class="step-num">4</span><div><strong>Unlock Claim Word:</strong> If all checks pass, the floating preview turns green and reveals the <strong>Claim Word</strong> button with exact points.</div></li>
+            <li><span class="step-num">5</span><div><strong>Award points &amp; advance turn:</strong> Click <strong>Claim Word</strong> — your score updates live for every player and the turn passes to the next player.</div></li>
+          </ol>
+          <div class="manual-callout">
+            <strong>Example Flow (G5–G8):</strong> Tap <strong>G5(E), G6(P), G7(O), G8(P)</strong> → server normalizes Bottom→Top into <strong>POPE</strong> → shows <em>"POPE — 4 letters (+4 pts) • Bottom → Top"</em> → click <strong>Claim Word</strong> → <strong>+4 pts</strong>!
+          </div>
+        </section>
+
+        <!-- SECTION E: SCORING -->
+        <section class="manual-section hidden" data-step="4">
+          <h3>Scoring &amp; Overlapping Words</h3>
+          <ul class="manual-list">
+            <li><strong>1 Letter = 1 Point:</strong> Every letter in a claimed word scores <strong>+1 point</strong> (e.g. a 3-letter word gives +3 pts; a 6-letter word gives +6 pts).</li>
+            <li><strong>Maximum 1 word claimed per turn:</strong> When placing one letter completes multiple words at the same time (or when manually claiming), you may claim <strong>at most one word</strong> on that turn—choose the highest-scoring one!</li>
+            <li><strong>Overlapping &amp; embedded fragments:</strong> Longer contiguous sequences can contain several valid sub-words. The exact same cell span cannot be claimed twice, but a <em>different overlapping span</em> (such as extending TEA to TEAR) can still be claimed on a separate turn.</li>
+          </ul>
+          <div class="manual-mini-card neutral">
+            <div class="example-label">Scoring Example: Contiguous Row Sequence (A1 → E1)</div>
+            <div class="mini-board wide-row" style="--cols:6">
+              <span class="mb-h"></span><span class="mb-h">A1</span><span class="mb-h">B1</span><span class="mb-h">C1</span><span class="mb-h">D1</span><span class="mb-h">E1</span>
+              <span class="mb-h">ROW 1</span><span class="mb-cell tile">A</span><span class="mb-cell valid">T</span><span class="mb-cell valid">E</span><span class="mb-cell valid">A</span><span class="mb-cell target">R</span>
+            </div>
+            <div class="scoring-breakdown">
+              <span class="score-chip"><strong>ATE</strong> (A1→C1) = +3 pts</span>
+              <span class="score-chip"><strong>TEA</strong> (B1→D1) = +3 pts</span>
+              <span class="score-chip"><strong>EAR</strong> (C1→E1) = +3 pts</span>
+              <span class="score-chip best"><strong>TEAR</strong> (B1→E1) = +4 pts (Best choice!)</span>
+            </div>
+            <p>Even if <strong>TEA</strong> (B1→D1) was already claimed earlier, placing <strong>R</strong> at E1 lets a player claim <strong>TEAR</strong> (B1→E1, +4 pts) because it uses a different cell span.</p>
+          </div>
+        </section>
+
+        <!-- SECTION F: MULTIPLAYER & ROOMS -->
+        <section class="manual-section hidden" data-step="5">
+          <h3>Multiplayer, Rooms &amp; Recent Zones</h3>
+          <div class="manual-example-grid cols-2">
+            <div class="manual-mini-card neutral">
+              <strong>Guest Mode &amp; Invite Codes</strong>
+              <p>Play instantly with zero signups or passwords. Hosting creates a unique 6-character invite code (plus QR link). Friends join via <strong>Join a Room</strong> or the invite URL.</p>
+            </div>
+            <div class="manual-mini-card neutral">
+              <strong>Turn Order &amp; Presence</strong>
+              <p>Turns cycle cleanly through players in lobby order. Green dots in the Live Scoreboard show who is connected; the active player row highlights in blue, and disconnected turns are skipped or can be passed by the host.</p>
+            </div>
+            <div class="manual-mini-card neutral">
+              <strong>Live Sync &amp; Reconnection</strong>
+              <p>Every tile, word claim, and score updates live over WebSockets. If your Wi-Fi drops or you close the tab, rejoining with the same room code &amp; nickname restores your seat and score.</p>
+            </div>
+            <div class="manual-mini-card neutral">
+              <strong>Recent Zones (7-Day History)</strong>
+              <p>When you leave a room or revisit ScribblePlay, the home page remembers rooms from your <strong>past 7 days</strong> so you can rejoin or view final boards in one click. Zones older than 7 days are automatically deleted.</p>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="manual-footer">
+        <button id="manualPrevBtn" type="button" class="btn btn-secondary btn-sm" disabled>← Previous</button>
+        <span id="manualProgressText" class="manual-progress-label">Section 1 of 6</span>
+        <button id="manualNextBtn" type="button" class="btn btn-primary btn-sm">Next →</button>
       </div>
     </div>
   </div>
