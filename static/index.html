@@ -3,7 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SCRIBBLE — Multiplayer Word Strategy</title>
+  <meta name="description" content="ScribblePlay — Real-time multiplayer word strategy game. Play with friends on custom grids in Guest Mode with no signup required." />
+  <meta name="theme-color" content="#070913" />
+  <meta property="og:title" content="ScribblePlay — Multiplayer Word Strategy" />
+  <meta property="og:description" content="Place letters. Create words. Outsmart your opponents in real-time multiplayer matches." />
+  <meta property="og:type" content="website" />
+  <title>ScribblePlay — Multiplayer Word Strategy</title>
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
@@ -19,9 +24,13 @@
         <div class="hero-tile">B<span class="pt">1</span></div>
         <div class="hero-tile">L<span class="pt">1</span></div>
         <div class="hero-tile">E<span class="pt">1</span></div>
+        <div class="hero-tile accent">P<span class="pt">1</span></div>
+        <div class="hero-tile accent">L<span class="pt">1</span></div>
+        <div class="hero-tile accent">A<span class="pt">1</span></div>
+        <div class="hero-tile accent">Y<span class="pt">1</span></div>
       </div>
       <div>
-        <h1 class="hero-title">SCRIBBLE</h1>
+        <h1 class="hero-title">SCRIBBLEPLAY</h1>
         <p class="hero-subtitle">Place letters. Create words. Outsmart your opponents.</p>
       </div>
 
@@ -87,7 +96,7 @@
             </div>
           </div>
           <div class="network-qr-wrap">
-            <img id="networkQrImg" class="network-qr-img hidden" alt="QR code to open Scribble on local Wi-Fi" width="132" height="132" />
+            <img id="networkQrImg" class="network-qr-img hidden" alt="QR code to open ScribblePlay on another device" width="132" height="132" />
             <div id="networkQrPlaceholder" class="network-qr-placeholder">QR unavailable</div>
           </div>
         </div>
@@ -215,7 +224,7 @@
     <div class="game-shell">
       <header class="topbar">
         <div class="topbar-left">
-          <span class="brand-mini">SCRIBBLE</span>
+          <span class="brand-mini">SCRIBBLEPLAY</span>
           <button id="gameCodeBadge" class="badge-pill" style="cursor:pointer;border-color:rgba(129,140,248,0.45);" title="Click to copy invitation code">Room: ------</button>
           <span id="gameBoardSpec" class="badge-pill">10×10</span>
           <span id="wsStatusPill" class="badge-pill">Connected</span>

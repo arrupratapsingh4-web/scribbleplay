@@ -568,7 +568,7 @@
       const isPublic = info.mode === "public";
       if (networkCardNote) {
         networkCardNote.textContent = isPublic
-          ? "Share this HTTPS link or scan the QR code to play with friends from anywhere!"
+          ? "Share this HTTPS link or scan the QR code to play ScribblePlay with friends from anywhere!"
           : "Open this link or scan the QR code from another phone, tablet, or laptop on the same local Wi-Fi.";
       }
       if (networkIpLabel) networkIpLabel.textContent = isPublic ? "Public Domain" : "PC IPv4 Address";
@@ -970,8 +970,8 @@
     if (navigator.share) {
       try {
         await navigator.share({
-          title: `Join my Scribble room (${roomState.code})`,
-          text: `Let's play Scribble! Room code: ${roomState.code}`,
+          title: `Join my ScribblePlay room (${roomState.code})`,
+          text: `Let's play ScribblePlay! Room code: ${roomState.code}`,
           url,
         });
         return;

@@ -19,7 +19,7 @@ for /f "usebackq delims=" %%I in (`"%PY_EXE%" -c "from network_utils import dete
 )
 
 echo ============================================================
-echo   SCRIBBLE MULTIPLAYER SERVER (LOCAL WI-FI READY)
+echo   SCRIBBLEPLAY MULTIPLAYER SERVER (LOCAL WI-FI READY)
 echo ============================================================
 echo   Bind Address  : %SCRIBBLE_HOST%:%SCRIBBLE_PORT%
 echo   This PC (Local): http://127.0.0.1:%SCRIBBLE_PORT%

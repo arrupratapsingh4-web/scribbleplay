@@ -1,4 +1,4 @@
-"""FastAPI + WebSocket real-time multiplayer server for Scribble."""
+"""FastAPI + WebSocket real-time multiplayer server for ScribblePlay."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from config import (
+    APP_NAME,
     BOARD_PRESETS,
     DEFAULT_BOARD_SIZE,
     DEFAULT_MIN_WORD_LENGTH,
@@ -22,6 +23,7 @@ from config import (
     MAX_BOARD_SIZE,
     MIN_BOARD_SIZE,
     PORT,
+    PUBLIC_DOMAIN,
     PUBLIC_URL,
     STATIC_DIR,
 )
@@ -29,7 +31,7 @@ from dictionary import WordDictionary
 from network_utils import generate_qr_svg, get_network_info
 from room_manager import RoomManager
 
-app = FastAPI(title="Scribble Multiplayer", version="1.0.0")
+app = FastAPI(title="ScribblePlay Multiplayer", version="1.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -109,6 +111,9 @@ async def get_config() -> JSONResponse:
     return JSONResponse(
         {
             "ok": True,
+            "app_name": APP_NAME,
+            "public_domain": PUBLIC_DOMAIN or None,
+            "public_url": PUBLIC_URL or None,
             "presets": BOARD_PRESETS,
             "min_board_size": MIN_BOARD_SIZE,
             "max_board_size": MAX_BOARD_SIZE,

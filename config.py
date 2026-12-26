@@ -1,4 +1,4 @@
-"""Configurable rules and server settings for Scribble multiplayer game.
+"""Configurable rules and server settings for ScribblePlay multiplayer game.
 
 Unresolved rules from design notes are intentionally externalized here so they can be tuned
 via environment variables or per-room creation options without touching game logic.
@@ -10,6 +10,9 @@ import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+APP_NAME = "ScribblePlay"
+APP_TAGLINE = "Place letters. Create words. Outsmart your opponents."
+
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
 STATIC_DIR = BASE_DIR / "static"
@@ -19,7 +22,28 @@ DICTIONARY_PATH = Path(os.environ.get("SCRIBBLE_DICT_PATH", str(DATA_DIR / "dict
 
 HOST = os.environ.get("SCRIBBLE_HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT") or os.environ.get("SCRIBBLE_PORT", "8050"))
-PUBLIC_URL = (os.environ.get("PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").strip().rstrip("/")
+
+
+def normalize_public_origin(raw_url: str | None = None, raw_domain: str | None = None) -> str:
+    """Build an HTTPS public origin from explicit PUBLIC_URL / RENDER_EXTERNAL_URL / PUBLIC_DOMAIN."""
+    candidate = (raw_url or "").strip().rstrip("/")
+    if candidate:
+        if not candidate.startswith(("http://", "https://")):
+            candidate = f"https://{candidate}"
+        return candidate.rstrip("/")
+    domain = (raw_domain or "").strip().strip("/")
+    if not domain:
+        return ""
+    if domain.startswith(("http://", "https://")):
+        return domain.rstrip("/")
+    return f"https://{domain.lower()}"
+
+
+PUBLIC_DOMAIN = (os.environ.get("PUBLIC_DOMAIN") or os.environ.get("SCRIBBLE_PUBLIC_DOMAIN") or "").strip()
+PUBLIC_URL = normalize_public_origin(
+    raw_url=os.environ.get("PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL"),
+    raw_domain=PUBLIC_DOMAIN,
+)
 IS_CLOUD_PUBLIC = bool(PUBLIC_URL or os.environ.get("RENDER"))
 
 MIN_BOARD_SIZE = 6
