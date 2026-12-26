@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import secrets
@@ -24,6 +24,7 @@ from config import (
     GameRulesConfig,
     MAX_WORD_LENGTH_CAP,
     PLACEMENT_RESTRICTION,
+    ROOM_RETENTION_DAYS,
 )
 from dictionary import WordDictionary
 import game_engine as ge
@@ -38,6 +39,18 @@ _CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 def _utc_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _parse_utc_iso(raw: str | None) -> datetime | None:
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except ValueError:
+        return None
 
 
 def _clean_name(name: str) -> str:
@@ -77,8 +90,10 @@ class RoomManager:
         self.dictionary = dictionary if dictionary is not None else WordDictionary.load_from_file()
         self._lock = threading.RLock()
         self._rooms: dict[str, dict[str, Any]] = {}
+        self._last_prune_at: datetime | None = None
         self._init_db()
         self._load_all_rooms()
+        self.prune_expired_rooms(force=True)
 
     @property
     def backend_name(self) -> str:
@@ -155,6 +170,68 @@ class RoomManager:
 
         self._run_db(_op)
 
+    def prune_expired_rooms(
+        self,
+        retention_days: int = ROOM_RETENTION_DAYS,
+        now_utc: datetime | None = None,
+        force: bool = False,
+    ) -> list[str]:
+        """Delete zones/rooms older than retention_days (default 7 days) from memory and database."""
+        now = now_utc or datetime.now(timezone.utc)
+        cutoff = now - timedelta(days=max(1, retention_days))
+        with self._lock:
+            if not force and self._last_prune_at is not None and (now - self._last_prune_at) < timedelta(minutes=30):
+                return []
+            self._last_prune_at = now
+            expired_codes: list[str] = []
+            for code, room in list(self._rooms.items()):
+                ts = _parse_utc_iso(room.get("updated_at")) or _parse_utc_iso(room.get("created_at"))
+                if ts is not None and ts < cutoff:
+                    expired_codes.append(code)
+            if not expired_codes:
+                return []
+            for code in expired_codes:
+                self._rooms.pop(code, None)
+
+            placeholder = "%s" if self._use_postgres else "?"
+            placeholders = ", ".join(placeholder for _ in expired_codes)
+            sql = f"DELETE FROM rooms WHERE code IN ({placeholders})"
+
+            def _del(conn) -> None:
+                conn.execute(sql, tuple(expired_codes))
+                conn.commit()
+
+            self._run_db(_del)
+            return expired_codes
+
+    def get_zones_summary(self, codes: list[str]) -> list[dict[str, Any]]:
+        """Return live non-sensitive summaries for a guest's remembered room codes (only non-expired)."""
+        self.prune_expired_rooms()
+        out: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        with self._lock:
+            for raw in codes:
+                code = str(raw or "").strip().upper()
+                if not code or code in seen:
+                    continue
+                seen.add(code)
+                room = self._rooms.get(code)
+                if room is None:
+                    continue
+                out.append(
+                    {
+                        "code": room["code"],
+                        "status": room["status"],
+                        "board_size": room["board_size"],
+                        "updated_at": room.get("updated_at"),
+                        "players": [
+                            {"name": p["name"], "score": p["score"], "connected": bool(p.get("connected"))}
+                            for p in room.get("players", [])
+                        ],
+                    }
+                )
+        return out
+
     def _generate_unique_code_locked(self) -> str:
         for _ in range(40):
             code = "".join(secrets.choice(_CODE_ALPHABET) for _ in range(6))
@@ -188,6 +265,7 @@ class RoomManager:
         )
 
         with self._lock:
+            self.prune_expired_rooms()
             code = self._generate_unique_code_locked()
             host_id = f"p-{secrets.token_hex(5)}"
             host_token = secrets.token_urlsafe(18)
@@ -238,6 +316,7 @@ class RoomManager:
             return False, "Player name must be at least 2 characters.", {}
 
         with self._lock:
+            self.prune_expired_rooms()
             room = self._rooms.get(norm_code)
             if room is None:
                 return False, f"Room '{norm_code}' does not exist. Check the invitation code and try again.", {}

@@ -621,4 +621,43 @@ def test_render_public_mode_and_postgres_backend_logic(monkeypatch) -> None:
     assert config.PORT >= 1
 
 
+def test_seven_day_zone_retention_and_pruning(tmp_path: Path) -> None:
+    """Zones older than 7 days are permanently deleted from memory & DB; <=7 day zones stay."""
+    from datetime import datetime, timedelta, timezone
+    import sqlite3
+
+    db_file = tmp_path / "retention.db"
+    rm = RoomManager(db_path=db_file, dictionary=WordDictionary({"TEA", "EAT"}, "test"))
+    old_room, _ = rm.create_room("GuestOld", board_size=8)
+    recent_room, _ = rm.create_room("GuestNew", board_size=10)
+
+    now = datetime.now(timezone.utc)
+    old_ts = (now - timedelta(days=8)).isoformat(timespec="seconds")
+    recent_ts = (now - timedelta(days=6)).isoformat(timespec="seconds")
+
+    # Persist backdated updated_at timestamps directly to simulate aging
+    with sqlite3.connect(str(db_file)) as conn:
+        for code, room_obj, ts in [(old_room["code"], old_room, old_ts), (recent_room["code"], recent_room, recent_ts)]:
+            room_obj["updated_at"] = ts
+            room_obj["created_at"] = ts
+            conn.execute(
+                "UPDATE rooms SET updated_at=?, state_json=? WHERE code=?",
+                (ts, json.dumps(room_obj), code),
+            )
+        conn.commit()
+
+    # Fresh boot triggers automatic 7-day purge
+    rm_reloaded = RoomManager(db_path=db_file, dictionary=WordDictionary({"TEA", "EAT"}, "test"))
+    assert rm_reloaded.get_room(old_room["code"]) is None
+    assert rm_reloaded.get_room(recent_room["code"]) is not None
+
+    summary = rm_reloaded.get_zones_summary([old_room["code"], recent_room["code"]])
+    assert [z["code"] for z in summary] == [recent_room["code"]]
+
+    with sqlite3.connect(str(db_file)) as conn:
+        codes_in_db = {r[0] for r in conn.execute("SELECT code FROM rooms").fetchall()}
+    assert codes_in_db == {recent_room["code"]}
+
+
+
 

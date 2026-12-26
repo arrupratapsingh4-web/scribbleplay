@@ -60,6 +60,10 @@ class JoinRoomRequest(BaseModel):
     player_token: str | None = None
 
 
+class ZonesSummaryRequest(BaseModel):
+    codes: list[str] = Field(default_factory=list, max_length=50)
+
+
 async def _broadcast_room(
     code: str,
     room: dict[str, Any],
@@ -230,6 +234,11 @@ async def get_room_api(code: str) -> JSONResponse:
     if room is None:
         raise HTTPException(status_code=404, detail=f"Room '{code.upper()}' not found.")
     return JSONResponse({"ok": True, "room": room_manager.sanitize_room(room)})
+
+
+@app.post("/api/zones/summary")
+async def zones_summary_api(req: ZonesSummaryRequest) -> JSONResponse:
+    return JSONResponse({"ok": True, "zones": room_manager.get_zones_summary(req.codes)})
 
 
 @app.websocket("/ws/{code}")

@@ -2,6 +2,9 @@
   "use strict";
 
   const SESSION_KEY = "scribble_active_session_v1";
+  const GUEST_PROFILE_KEY = "scribble_guest_profile_v1";
+  const RECENT_ZONES_KEY = "scribble_recent_zones_v1";
+  const ZONE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
   const PRESET_DEFAULT = [6, 8, 10, 12, 15, 20, 25, 50, 75, 100];
 
   const views = {
@@ -20,6 +23,9 @@
   const clearSavedBtn = document.getElementById("clearSavedBtn");
   const goCreateBtn = document.getElementById("goCreateBtn");
   const goJoinBtn = document.getElementById("goJoinBtn");
+  const recentZonesCard = document.getElementById("recentZonesCard");
+  const recentZonesList = document.getElementById("recentZonesList");
+  const clearZonesHistoryBtn = document.getElementById("clearZonesHistoryBtn");
   const networkStatusBadge = document.getElementById("networkStatusBadge");
   const networkCardNote = document.getElementById("networkCardNote");
   const networkIpLabel = document.getElementById("networkIpLabel");
@@ -197,11 +203,213 @@
     }
     if (name === "home") {
       refreshNetworkAccess();
+      renderRecentZones(true);
     }
     if (name === "game" && roomState) {
       requestDraw();
     }
   }
+
+  function getOrCreateGuestProfile() {
+    try {
+      const raw = localStorage.getItem(GUEST_PROFILE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.guestId && parsed.name) return parsed;
+      }
+    } catch (_) {}
+    const generated = {
+      guestId: `g-${Math.random().toString(36).slice(2, 10)}`,
+      name: `Guest-${Math.floor(1000 + Math.random() * 9000)}`,
+    };
+    try {
+      localStorage.setItem(GUEST_PROFILE_KEY, JSON.stringify(generated));
+    } catch (_) {}
+    return generated;
+  }
+
+  function saveGuestName(name) {
+    const clean = String(name || "").trim().slice(0, 24);
+    if (clean.length < 2) return;
+    const prof = getOrCreateGuestProfile();
+    prof.name = clean;
+    try {
+      localStorage.setItem(GUEST_PROFILE_KEY, JSON.stringify(prof));
+    } catch (_) {}
+  }
+
+  function loadAndPruneRecentZones() {
+    const cutoff = Date.now() - ZONE_RETENTION_MS;
+    let zones = [];
+    try {
+      const raw = localStorage.getItem(RECENT_ZONES_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          zones = parsed.filter(
+            (z) => z && z.code && Number(z.lastVisitedAt) >= cutoff
+          );
+        }
+      }
+    } catch (_) {
+      zones = [];
+    }
+    zones.sort((a, b) => Number(b.lastVisitedAt) - Number(a.lastVisitedAt));
+    try {
+      localStorage.setItem(RECENT_ZONES_KEY, JSON.stringify(zones));
+    } catch (_) {}
+    return zones;
+  }
+
+  function recordRecentZone(room) {
+    if (!room || !room.code || !session) return;
+    const zones = loadAndPruneRecentZones();
+    const me = (room.players || []).find((p) => p.player_id === session.playerId);
+    const entry = {
+      code: room.code,
+      playerName: session.name,
+      playerId: session.playerId,
+      token: session.token,
+      boardSize: room.board_size,
+      status: room.status,
+      myScore: me ? me.score : 0,
+      lastVisitedAt: Date.now(),
+    };
+    const next = [entry, ...zones.filter((z) => z.code !== room.code)].slice(0, 25);
+    try {
+      localStorage.setItem(RECENT_ZONES_KEY, JSON.stringify(next));
+    } catch (_) {}
+  }
+
+  function removeRecentZone(code) {
+    const zones = loadAndPruneRecentZones().filter((z) => z.code !== code);
+    try {
+      localStorage.setItem(RECENT_ZONES_KEY, JSON.stringify(zones));
+    } catch (_) {}
+    renderRecentZones(false);
+  }
+
+  function formatAgo(tsMs) {
+    const diffSec = Math.max(0, Math.floor((Date.now() - Number(tsMs || 0)) / 1000));
+    if (diffSec < 60) return "Just now";
+    const mins = Math.floor(diffSec / 60);
+    if (mins < 60) return `${mins}m ago`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return `${hrs}h ago`;
+    const days = Math.floor(hrs / 24);
+    return `${days}d ago`;
+  }
+
+  async function openZoneFromHistory(zone) {
+    if (!zone || !zone.code) return;
+    try {
+      const res = await fetch(buildApiUrl("/api/rooms/join"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: zone.code,
+          player_name: zone.playerName,
+          player_token: zone.token,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        saveSession({
+          code: data.code,
+          playerId: data.player_id,
+          token: data.player_token,
+          name: zone.playerName,
+        });
+        applyRoomSnapshot(data.room);
+        connectWebSocket();
+        return;
+      }
+      // If finished, allow read-only board/scoreboard snapshot inspection
+      const viewRes = await fetch(buildApiUrl(`/api/rooms/${encodeURIComponent(zone.code)}`));
+      const viewData = await viewRes.json();
+      if (viewRes.ok && viewData.room) {
+        session = {
+          code: zone.code,
+          playerId: zone.playerId,
+          token: zone.token,
+          name: zone.playerName,
+        };
+        applyRoomSnapshot(viewData.room);
+        return;
+      }
+      showToast(data.detail || "Zone has expired or been removed.", true);
+      removeRecentZone(zone.code);
+    } catch (_) {
+      showToast("Unable to connect to zone right now.", true);
+    }
+  }
+
+  async function renderRecentZones(syncWithServer = false) {
+    let zones = loadAndPruneRecentZones();
+    if (syncWithServer && zones.length > 0) {
+      try {
+        const res = await fetch(buildApiUrl("/api/zones/summary"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ codes: zones.map((z) => z.code) }),
+        });
+        if (res.ok) {
+          const payload = await res.json();
+          const byCode = new Map((payload.zones || []).map((z) => [z.code, z]));
+          zones = zones
+            .filter((z) => byCode.has(z.code))
+            .map((z) => {
+              const live = byCode.get(z.code);
+              const me = (live.players || []).find(
+                (p) => p.name.toLowerCase() === String(z.playerName || "").toLowerCase()
+              );
+              return {
+                ...z,
+                boardSize: live.board_size || z.boardSize,
+                status: live.status || z.status,
+                myScore: me ? me.score : z.myScore,
+              };
+            });
+          try {
+            localStorage.setItem(RECENT_ZONES_KEY, JSON.stringify(zones));
+          } catch (_) {}
+        }
+      } catch (_) {}
+    }
+
+    recentZonesCard.classList.toggle("hidden", zones.length === 0);
+    recentZonesList.innerHTML = "";
+    for (const z of zones) {
+      const row = document.createElement("div");
+      row.className = "recent-zone-row";
+      const statusText = z.status === "playing" ? "Playing" : (z.status === "finished" ? "Finished" : "Lobby");
+      row.innerHTML = `
+        <div class="recent-zone-main">
+          <div class="recent-zone-title">
+            <span class="recent-zone-code">${escapeHtml(z.code)}</span>
+            <span class="badge-pill" style="padding:2px 8px;font-size:11px;">${escapeHtml(z.boardSize || 10)}×${escapeHtml(z.boardSize || 10)}</span>
+            <span class="badge-pill" style="padding:2px 8px;font-size:11px;">${escapeHtml(statusText)}</span>
+          </div>
+          <div class="recent-zone-sub">Guest: <strong>${escapeHtml(z.playerName)}</strong> • Score: <strong>${Number(z.myScore || 0)}</strong> • ${escapeHtml(formatAgo(z.lastVisitedAt))}</div>
+        </div>
+        <div class="recent-zone-actions">
+          <button type="button" class="btn btn-primary btn-sm zone-rejoin-btn">${z.status === "finished" ? "View" : "Rejoin"}</button>
+          <button type="button" class="btn btn-secondary btn-sm zone-remove-btn" title="Remove from history">×</button>
+        </div>
+      `;
+      row.querySelector(".zone-rejoin-btn").addEventListener("click", () => openZoneFromHistory(z));
+      row.querySelector(".zone-remove-btn").addEventListener("click", () => removeRecentZone(z.code));
+      recentZonesList.appendChild(row);
+    }
+  }
+
+  clearZonesHistoryBtn.addEventListener("click", () => {
+    try {
+      localStorage.removeItem(RECENT_ZONES_KEY);
+    } catch (_) {}
+    renderRecentZones(false);
+    showToast("Cleared recent zone history.");
+  });
 
   function saveSession(s) {
     session = s;
@@ -464,13 +672,18 @@
   createForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     setError(createError, "");
-    const name = createPlayerName.value.trim();
+    let name = createPlayerName.value.trim();
+    if (!name) {
+      name = getOrCreateGuestProfile().name;
+      createPlayerName.value = name;
+    }
     const boardSize = Number(customSizeInput.value);
     const minWordLength = Number(minWordLengthInput.value || 3);
     if (!name || name.length < 2) {
-      setError(createError, "Please enter a player name (at least 2 characters).");
+      setError(createError, "Please enter a guest nickname (at least 2 characters).");
       return;
     }
+    saveGuestName(name);
     if (!Number.isInteger(boardSize) || boardSize < 6 || boardSize > 100) {
       setError(createError, "Board size must be an integer between 6 and 100.");
       return;
@@ -512,19 +725,27 @@
     e.preventDefault();
     setError(joinError, "");
     const code = joinRoomCode.value.trim().toUpperCase();
-    const name = joinPlayerName.value.trim();
+    let name = joinPlayerName.value.trim();
+    if (!name) {
+      name = getOrCreateGuestProfile().name;
+      joinPlayerName.value = name;
+    }
     if (!code) {
       setError(joinError, "Please enter a valid room invitation code.");
       return;
     }
     if (!name || name.length < 2) {
-      setError(joinError, "Please enter your player name (at least 2 characters).");
+      setError(joinError, "Please enter a guest nickname (at least 2 characters).");
       return;
     }
+    saveGuestName(name);
     const existing = loadSession();
+    const recentMatch = loadAndPruneRecentZones().find(
+      (z) => z.code === code && String(z.playerName || "").toLowerCase() === name.toLowerCase()
+    );
     const tokenHint = existing && existing.code === code && existing.name.toLowerCase() === name.toLowerCase()
       ? existing.token
-      : null;
+      : (recentMatch ? recentMatch.token : null);
     try {
       const res = await fetch(buildApiUrl("/api/rooms/join"), {
         method: "POST",
@@ -637,6 +858,7 @@
   // ---------- Render Lobby / Game / Finished ----------
   function applyRoomSnapshot(room) {
     roomState = room;
+    recordRecentZone(room);
     if (room.status === "lobby") {
       finishedModal.classList.add("hidden");
       claimModal.classList.add("hidden");
@@ -768,6 +990,9 @@
   });
 
   function doLeaveRoom() {
+    if (roomState && session) {
+      recordRecentZone(roomState);
+    }
     manualLeave = true;
     closeSocket();
     clearSession();
@@ -1594,6 +1819,11 @@
         refreshNetworkAccess();
       }
     });
+
+    const guestProf = getOrCreateGuestProfile();
+    if (!createPlayerName.value) createPlayerName.value = guestProf.name;
+    if (!joinPlayerName.value) joinPlayerName.value = guestProf.name;
+    loadAndPruneRecentZones();
 
     const params = new URLSearchParams(location.search);
     const inviteParam = (params.get("room") || "").trim().toUpperCase();

@@ -52,6 +52,17 @@
         </button>
       </div>
 
+      <section id="recentZonesCard" class="network-card glass-card hidden" aria-label="Recent Zones Past 7 Days">
+        <div class="network-header-row">
+          <div>
+            <h3>Recent Zones (Last 7 Days)</h3>
+            <p class="network-note">Guest mode only — no signup required. Zones older than 7 days are automatically deleted.</p>
+          </div>
+          <button id="clearZonesHistoryBtn" type="button" class="btn btn-secondary btn-sm">Clear History</button>
+        </div>
+        <div id="recentZonesList" class="recent-zones-list"></div>
+      </section>
+
       <section id="networkAccessCard" class="network-card glass-card" aria-label="Play on Other Devices">
         <div class="network-card-top">
           <div class="network-details">
@@ -83,6 +94,8 @@
       </section>
 
       <div class="hero-meta-strip">
+        <span class="badge-pill">Guest Mode • No Signups</span>
+        <span class="badge-pill">7-Day Zone History</span>
         <span class="badge-pill">Real-Time WebSocket Sync</span>
         <span class="badge-pill">6×6 to 100×100 Grids</span>
         <span class="badge-pill">Left→Right &amp; Bottom→Top Words</span>
@@ -103,8 +116,8 @@
         <div id="createError" class="error-banner hidden"></div>
 
         <div class="field">
-          <label for="createPlayerName">Your Player Name</label>
-          <input id="createPlayerName" type="text" maxlength="24" placeholder="e.g. Arru" required />
+          <label for="createPlayerName">Guest Nickname <span style="font-weight:500;color:#94a3b8;">(No signup required)</span></label>
+          <input id="createPlayerName" type="text" maxlength="24" placeholder="Leave blank for auto Guest name or type yours" />
         </div>
 
         <div class="field">
@@ -149,8 +162,8 @@
         </div>
 
         <div class="field">
-          <label for="joinPlayerName">Player Name</label>
-          <input id="joinPlayerName" type="text" maxlength="24" placeholder="Enter your name (or previous name to rejoin)" required />
+          <label for="joinPlayerName">Guest Nickname <span style="font-weight:500;color:#94a3b8;">(No signup required)</span></label>
+          <input id="joinPlayerName" type="text" maxlength="24" placeholder="Leave blank for Guest or enter previous name to rejoin" />
         </div>
 
         <button id="joinRoomSubmit" type="submit" class="btn btn-primary">Join Room</button>

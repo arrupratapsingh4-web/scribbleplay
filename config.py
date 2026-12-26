@@ -26,6 +26,7 @@ MIN_BOARD_SIZE = 6
 MAX_BOARD_SIZE = 100
 DEFAULT_BOARD_SIZE = 10
 BOARD_PRESETS = [6, 8, 10, 12, 15, 20, 25, 50, 75, 100]
+ROOM_RETENTION_DAYS = int(os.environ.get("SCRIBBLE_RETENTION_DAYS", "7"))
 
 # Unresolved / configurable rule defaults:
 DEFAULT_MIN_WORD_LENGTH = int(os.environ.get("SCRIBBLE_MIN_WORD_LEN", "3"))
