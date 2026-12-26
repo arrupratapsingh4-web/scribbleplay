@@ -106,6 +106,19 @@ async def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
 
 
+@app.get("/favicon.ico")
+async def favicon() -> Response:
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+        '<rect width="64" height="64" rx="14" fill="#161b28"/>'
+        '<rect x="4" y="4" width="56" height="56" rx="11" fill="none" stroke="#38bdf8" stroke-width="3"/>'
+        '<text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" '
+        'font-family="Arial,sans-serif" font-weight="900" font-size="34" fill="#f8fafc">S</text>'
+        "</svg>"
+    )
+    return Response(content=svg, media_type="image/svg+xml")
+
+
 @app.get("/api/config")
 async def get_config() -> JSONResponse:
     return JSONResponse(

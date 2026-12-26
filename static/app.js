@@ -68,6 +68,7 @@
   const gameBoardSpec = document.getElementById("gameBoardSpec");
   const wsStatusPill = document.getElementById("wsStatusPill");
   const turnBanner = document.getElementById("turnBanner");
+  const turnBannerText = document.getElementById("turnBannerText");
   const passTurnBtn = document.getElementById("passTurnBtn");
   const resetGameBtn = document.getElementById("resetGameBtn");
   const endGameBtn = document.getElementById("endGameBtn");
@@ -84,6 +85,13 @@
   const zoomLabel = document.getElementById("zoomLabel");
 
   const placementInstruction = document.getElementById("placementInstruction");
+  const selectedTileSlot = document.getElementById("selectedTileSlot");
+  const selectedTileLetter = document.getElementById("selectedTileLetter");
+  const selectedTileCoord = document.getElementById("selectedTileCoord");
+  const floatingWordHud = document.getElementById("floatingWordHud");
+  const hudTilePreview = document.getElementById("hudTilePreview");
+  const hudStatusText = document.getElementById("hudStatusText");
+  const mobileSidebarTabs = document.getElementById("mobileSidebarTabs");
   const modePlaceBtn = document.getElementById("modePlaceBtn");
   const modeSelectWordBtn = document.getElementById("modeSelectWordBtn");
   const placeLetterControls = document.getElementById("placeLetterControls");
@@ -142,7 +150,9 @@
   let hoveredClaimCells = new Set(); // "r,c" strings highlighted from Claimed Words list
   let lastAnimatedCell = null; // { row, col, until }
   let zoom = 1.0;
+  let userZoomed = false;
   let lastBoardSize = 0;
+  let prevScores = new Map();
   let confirmCallback = null;
   let toastTimer = null;
   let drawScheduled = false;
@@ -493,21 +503,26 @@
 
   customSizeInput.addEventListener("input", syncPresetHighlight);
 
-  // ---------- Build A-Z Rack ----------
+  // ---------- Build Interactive QWERTY Keycap Selector ----------
   function initKeyboardRack() {
     keyboardRack.innerHTML = "";
-    for (let i = 0; i < 26; i++) {
-      const ch = String.fromCharCode(65 + i);
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "key-tile";
-      btn.textContent = ch;
-      btn.dataset.letter = ch;
-      btn.addEventListener("click", () => {
-        letterInput.value = ch;
-        syncPlacementControls();
-      });
-      keyboardRack.appendChild(btn);
+    const rows = ["QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"];
+    for (const rowLetters of rows) {
+      const rowEl = document.createElement("div");
+      rowEl.className = "kb-row";
+      for (const ch of rowLetters) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "key-tile";
+        btn.textContent = ch;
+        btn.dataset.letter = ch;
+        btn.addEventListener("click", () => {
+          letterInput.value = ch;
+          syncPlacementControls();
+        });
+        rowEl.appendChild(btn);
+      }
+      keyboardRack.appendChild(rowEl);
     }
   }
 
@@ -835,6 +850,9 @@
       if (selectedCell && selectedCell.row === ev.move.row && selectedCell.col === ev.move.col) {
         selectedCell = null;
       }
+      if (session && ev.player_id && ev.player_id !== session.playerId) {
+        showToast(`${ev.move.player_name} placed '${ev.move.letter}' at ${ev.move.coord}`);
+      }
     } else if (ev.kind === "word_claimed" && ev.message) {
       manualSelection = [];
       manualValidation = null;
@@ -1028,17 +1046,17 @@
     turnCounterBadge.textContent = `Turn #${g.turn_number}`;
 
     if (room.status === "finished") {
-      turnBanner.textContent = "Match Finished";
+      turnBannerText.textContent = "Match Finished";
       turnBanner.classList.remove("mine");
     } else if (pending) {
       const claimer = pending.player_id === session?.playerId;
-      turnBanner.textContent = claimer ? "YOUR TURN — Claim a word!" : `${pending.player_name} is choosing a word...`;
+      turnBannerText.textContent = claimer ? "YOUR TURN — Claim a word!" : `${pending.player_name} is choosing a word...`;
       turnBanner.classList.toggle("mine", claimer);
     } else if (isMyTurn) {
-      turnBanner.textContent = "YOUR TURN — Place a letter";
+      turnBannerText.textContent = "YOUR TURN — Place a letter";
       turnBanner.classList.add("mine");
     } else {
-      turnBanner.textContent = curPlayer ? `${curPlayer.name}'s Turn` : "Waiting...";
+      turnBannerText.textContent = curPlayer ? `${curPlayer.name}'s Turn` : "Waiting...";
       turnBanner.classList.remove("mine");
     }
 
@@ -1053,10 +1071,11 @@
     // Auto-fit zoom on board size initialization or reset
     if (lastBoardSize !== g.board_size) {
       lastBoardSize = g.board_size;
-      fitZoomToViewport();
+      userZoomed = false;
+      requestAnimationFrame(() => fitZoomToViewport());
     }
 
-    // Scoreboard
+    // Scoreboard with subtle count-bump animation when points increase
     scoreboardList.innerHTML = "";
     const sortedPlayers = [...room.players].sort((a, b) => b.score - a.score);
     for (const p of sortedPlayers) {
@@ -1086,8 +1105,12 @@
         left.appendChild(tag);
       }
 
+      const prevScore = prevScores.get(p.player_id);
+      const bumped = prevScore !== undefined && p.score > prevScore;
+      prevScores.set(p.player_id, p.score);
+
       const right = document.createElement("div");
-      right.className = "score-val";
+      right.className = "score-val" + (bumped ? " bump" : "");
       right.textContent = String(p.score);
 
       row.appendChild(left);
@@ -1124,22 +1147,26 @@
       }
     }
 
-    // Move history
+    // Move history (highlight newest move cleanly)
     const moves = g.move_history || [];
     movesCountBadge.textContent = String(g.moves_count || moves.length);
     if (moves.length === 0) {
-      moveHistoryList.innerHTML = `<div style="font-size:12.5px;color:#64748b;">No moves played yet.</div>`;
+      moveHistoryList.innerHTML = `<div class="empty-muted">No moves played yet.</div>`;
     } else {
       moveHistoryList.innerHTML = "";
-      for (const mv of [...moves].reverse()) {
+      const reversedMoves = [...moves].reverse();
+      reversedMoves.forEach((mv, idx) => {
+        const isLatest = idx === 0;
         const row = document.createElement("div");
-        row.className = "move-item";
+        row.className = "move-item" + (isLatest ? " latest" : "");
         const claimTxt = mv.claimed_word ? ` → <strong>${escapeHtml(mv.claimed_word)}</strong> (+${mv.points})` : "";
+        const badgeHtml = isLatest ? `<span class="latest-pill">Latest</span>` : "";
         row.innerHTML = `
           <span>#${mv.move_number} <strong style="color:${escapeHtml(mv.player_color)}">${escapeHtml(mv.player_name)}</strong> placed <strong>${escapeHtml(mv.letter)}</strong> at ${escapeHtml(mv.coord)}${claimTxt}</span>
+          ${badgeHtml}
         `;
         moveHistoryList.appendChild(row);
-      }
+      });
     }
 
     // Rules box
@@ -1374,6 +1401,33 @@
         ? `Selected (${manualSelection.length}): ${previewLetters}  [${coordList}]`
         : "Click occupied letters on the board to select a word (click again to deselect).";
 
+      // Update floating word preview HUD over board stage
+      if (floatingWordHud) {
+        floatingWordHud.classList.remove("hidden", "valid", "invalid");
+        hudTilePreview.innerHTML = "";
+        if (manualSelection.length === 0) {
+          hudTilePreview.innerHTML = `<span class="hud-mini-tile empty">?</span>`;
+        } else {
+          for (const p of manualSelection) {
+            const ch = roomState?.game?.board?.[p.row]?.[p.col] || ".";
+            const chip = document.createElement("span");
+            chip.className = "hud-mini-tile" + (ch === "." ? " empty" : "");
+            chip.textContent = ch === "." ? "□" : ch;
+            hudTilePreview.appendChild(chip);
+          }
+        }
+        if (manualValidation) {
+          floatingWordHud.classList.add(manualValidation.ok ? "valid" : "invalid");
+          hudStatusText.textContent = manualValidation.ok
+            ? `${manualValidation.word} • +${manualValidation.score} pts (${manualValidation.direction_label})`
+            : (manualValidation.message || "Invalid selection.");
+        } else {
+          hudStatusText.textContent = manualSelection.length
+            ? "Click Validate Word below to check dictionary & score."
+            : "Tap occupied letters on the board (L→R horizontal or Bottom→Top vertical).";
+        }
+      }
+
       validateManualBtn.disabled = !(canAct && manualSelection.length > 0);
 
       if (manualValidation) {
@@ -1396,6 +1450,16 @@
         claimManualBtn.disabled = true;
       }
       return;
+    }
+
+    if (floatingWordHud) {
+      floatingWordHud.classList.add("hidden");
+    }
+
+    if (selectedTileSlot && selectedTileLetter && selectedTileCoord) {
+      selectedTileLetter.textContent = letter || "?";
+      selectedTileCoord.textContent = selectedCell ? coordLabel(selectedCell.row, selectedCell.col) : "--";
+      selectedTileSlot.classList.toggle("ready", Boolean(canAct && selectedCell && letter.length === 1));
     }
 
     if (selectedCell) {
@@ -1515,15 +1579,15 @@
 
   function fitZoomToViewport() {
     const size = roomState?.game?.board_size || 10;
-    const vw = Math.max(300, boardViewport.clientWidth - 44);
-    const vh = Math.max(300, boardViewport.clientHeight - 40);
+    const vw = Math.max(240, boardViewport.clientWidth - 62);
+    const vh = Math.max(240, boardViewport.clientHeight - 54);
     let baseCell = 42;
     if (size > 12 && size <= 20) baseCell = 36;
     else if (size > 20 && size <= 40) baseCell = 28;
     else if (size > 40) baseCell = 24;
     if (size <= 25) {
       const target = Math.min(vw / size, vh / size);
-      zoom = Math.max(0.45, Math.min(1.6, Number((target / baseCell).toFixed(2))));
+      zoom = Math.max(0.45, Math.min(1.9, Number((target / baseCell).toFixed(2))));
     } else {
       zoom = 1.0;
     }
@@ -1532,18 +1596,43 @@
   }
 
   zoomOutBtn.addEventListener("click", () => {
+    userZoomed = true;
     zoom = Math.max(0.4, Number((zoom - 0.15).toFixed(2)));
     zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
     requestDraw();
   });
 
   zoomInBtn.addEventListener("click", () => {
+    userZoomed = true;
     zoom = Math.min(2.4, Number((zoom + 0.15).toFixed(2)));
     zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
     requestDraw();
   });
 
-  zoomFitBtn.addEventListener("click", fitZoomToViewport);
+  zoomFitBtn.addEventListener("click", () => {
+    userZoomed = false;
+    fitZoomToViewport();
+  });
+
+  window.addEventListener("resize", () => {
+    if (currentView === "game" && roomState && !userZoomed) {
+      fitZoomToViewport();
+    }
+  });
+
+  if (mobileSidebarTabs) {
+    mobileSidebarTabs.querySelectorAll(".mobile-tab").forEach((tabBtn) => {
+      tabBtn.addEventListener("click", () => {
+        const chosen = tabBtn.dataset.tab || "all";
+        mobileSidebarTabs.querySelectorAll(".mobile-tab").forEach((b) => b.classList.toggle("active", b === tabBtn));
+        document.querySelectorAll(".sidebar .panel").forEach((panel) => {
+          const name = panel.dataset.panel || "";
+          const show = chosen === "all" || chosen === name || (chosen === "scores" && name === "rules");
+          panel.classList.toggle("mobile-hidden", !show);
+        });
+      });
+    });
+  }
 
   boardViewport.addEventListener("wheel", (e) => {
     if (e.ctrlKey || e.metaKey) {
@@ -1653,19 +1742,22 @@
     const manualSet = new Set(manualSelection.map((p) => `${p.row},${p.col}`));
 
     // Header backgrounds
-    ctx.fillStyle = "#0e1326";
+    ctx.fillStyle = "#10141f";
     ctx.fillRect(0, 0, totalW, headerH);
     ctx.fillRect(0, 0, headerW, totalH);
 
     ctx.font = `700 ${Math.max(9, Math.min(12, Math.floor(cellPx * 0.34)))}px JetBrains Mono, Consolas, monospace`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillStyle = "#94a3b8";
 
     for (let c = 0; c < size; c++) {
+      const hotCol = (hoverCell && hoverCell.col === c) || (selectedCell && selectedCell.col === c);
+      ctx.fillStyle = hotCol ? "#38bdf8" : "#64748b";
       ctx.fillText(colLabel(c), headerW + c * cellPx + cellPx / 2, headerH / 2);
     }
     for (let r = 0; r < size; r++) {
+      const hotRow = (hoverCell && hoverCell.row === r) || (selectedCell && selectedCell.row === r);
+      ctx.fillStyle = hotRow ? "#38bdf8" : "#64748b";
       ctx.fillText(String(r + 1), headerW / 2, headerH + r * cellPx + cellPx / 2);
     }
 
@@ -1673,8 +1765,7 @@
     const myIdx = session ? (g.players_index?.[session.playerId] ?? -1) : -1;
     const now = performance.now();
     const animating = lastAnimatedCell && now < lastAnimatedCell.until;
-
-    const letterFontPx = Math.max(9, Math.floor(cellPx * 0.52));
+    const letterFontPx = Math.max(10, Math.floor(cellPx * 0.50));
     ctx.font = `800 ${letterFontPx}px Inter, Segoe UI, sans-serif`;
 
     for (let r = 0; r < size; r++) {
@@ -1689,83 +1780,133 @@
         const key = `${r},${c}`;
         const isEmpty = ch === ".";
         const isMine = !isEmpty && ownerIdx === myIdx;
-        const ownerColor = (!isEmpty && players[ownerIdx]?.color) || "#a78bfa";
+        const ownerColor = (!isEmpty && players[ownerIdx]?.color) || "#8b5cf6";
         const isClaimed = claimedCells.has(key);
         const isHoveredClaim = hoveredClaimCells.has(key);
         const isPendingCand = pendingCells.has(key);
         const isManualSel = manualSet.has(key);
         const isSelected = selectedCell && selectedCell.row === r && selectedCell.col === c;
         const isHovered = hoverCell && hoverCell.row === r && hoverCell.col === c;
+        const isCrosshair = hoverCell && !isHovered && (hoverCell.row === r || hoverCell.col === c);
 
-        // Cell background
+        // Cell slot background
         if (isEmpty) {
           ctx.fillStyle = isManualSel
-            ? "rgba(251, 191, 36, 0.22)"
+            ? "rgba(244, 63, 94, 0.22)"
             : (isSelected
-              ? "rgba(56, 189, 248, 0.22)"
-              : (isHovered ? "rgba(129, 140, 248, 0.14)" : "#121629"));
+              ? "rgba(56, 189, 248, 0.18)"
+              : (isHovered
+                ? "rgba(56, 189, 248, 0.12)"
+                : (isCrosshair ? "rgba(56, 189, 248, 0.035)" : "#121622")));
+          ctx.fillRect(x + 1, y + 1, cellPx - 2, cellPx - 2);
         } else {
-          ctx.fillStyle = isMine ? hexToRgba("#38bdf8", 0.22) : hexToRgba(ownerColor, 0.16);
-        }
-        ctx.fillRect(x + 1, y + 1, cellPx - 2, cellPx - 2);
+          // Sculpted dark tile base with subtle player-color tint & specular bevel
+          ctx.fillStyle = "#0b0e16";
+          ctx.fillRect(x + 1, y + 1, cellPx - 2, cellPx - 2);
 
-        // Claimed word tint overlay
+          const pad = cellPx >= 24 ? 2 : 1;
+          const tx = x + pad;
+          const ty = y + pad;
+          const tw = cellPx - pad * 2;
+          const th = cellPx - pad * 2;
+
+          ctx.fillStyle = isMine ? "#1b283f" : "#1a1f2e";
+          ctx.fillRect(tx, ty, tw, th);
+
+          // Top specular sheen
+          ctx.fillStyle = "rgba(255, 255, 255, 0.09)";
+          ctx.fillRect(tx, ty, tw, Math.max(1, Math.round(th * 0.14)));
+
+          // Owner color wash
+          ctx.fillStyle = isMine ? "rgba(56, 189, 248, 0.14)" : hexToRgba(ownerColor, 0.14);
+          ctx.fillRect(tx, ty, tw, th);
+        }
+
+        // Claimed word soft tint
         if (isClaimed) {
-          ctx.fillStyle = isHoveredClaim ? "rgba(167, 139, 250, 0.36)" : "rgba(167, 139, 250, 0.12)";
+          ctx.fillStyle = isHoveredClaim ? "rgba(139, 92, 246, 0.34)" : "rgba(139, 92, 246, 0.11)";
           ctx.fillRect(x + 1, y + 1, cellPx - 2, cellPx - 2);
         }
 
-        // Pending newly completed words glow
+        // Pending newly completed word pulse
         if (isPendingCand) {
-          ctx.fillStyle = isHoveredClaim ? "rgba(251, 191, 36, 0.32)" : "rgba(251, 191, 36, 0.15)";
+          ctx.fillStyle = isHoveredClaim ? "rgba(245, 158, 11, 0.30)" : "rgba(245, 158, 11, 0.14)";
           ctx.fillRect(x + 1, y + 1, cellPx - 2, cellPx - 2);
         }
 
-        // Manual word selection highlight (visible ONLY to selecting player)
+        // Manual word selection highlight (private to active selecting player)
         if (isManualSel) {
-          ctx.fillStyle = manualValidation?.ok ? "rgba(52, 211, 153, 0.30)" : "rgba(251, 191, 36, 0.26)";
+          if (manualValidation) {
+            ctx.fillStyle = manualValidation.ok ? "rgba(16, 185, 129, 0.28)" : "rgba(244, 63, 94, 0.24)";
+          } else {
+            ctx.fillStyle = "rgba(245, 158, 11, 0.24)";
+          }
           ctx.fillRect(x + 1, y + 1, cellPx - 2, cellPx - 2);
         }
 
-        // Cell border
+        // Cell frame border
         if (isManualSel) {
-          ctx.strokeStyle = manualValidation?.ok ? "#34d399" : "#fbbf24";
+          ctx.strokeStyle = manualValidation ? (manualValidation.ok ? "#10b981" : "#f43f5e") : "#f59e0b";
           ctx.lineWidth = 2.4;
         } else if (isSelected) {
           ctx.strokeStyle = "#38bdf8";
-          ctx.lineWidth = 2;
+          ctx.lineWidth = 2.2;
         } else if (isHoveredClaim || isPendingCand) {
-          ctx.strokeStyle = isPendingCand ? "#fbbf24" : "#c4b5fd";
+          ctx.strokeStyle = isPendingCand ? "#f59e0b" : "#a78bfa";
           ctx.lineWidth = 1.6;
         } else if (!isEmpty) {
-          ctx.strokeStyle = isMine ? "#38bdf8" : ownerColor;
+          ctx.strokeStyle = isMine ? "rgba(56, 189, 248, 0.72)" : hexToRgba(ownerColor, 0.65);
+          ctx.lineWidth = 1.3;
+        } else if (isHovered) {
+          ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
           ctx.lineWidth = 1.25;
         } else {
-          ctx.strokeStyle = "rgba(148, 163, 184, 0.13)";
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.065)";
           ctx.lineWidth = 1;
         }
         ctx.strokeRect(x + 1, y + 1, cellPx - 2, cellPx - 2);
 
-        // Placed letter text + subtle owner dot
+        // Placed letter text + owner accent + entrance pop
         if (!isEmpty) {
+          const isPop = animating && lastAnimatedCell.row === r && lastAnimatedCell.col === c;
+          const prog = isPop ? Math.max(0, (lastAnimatedCell.until - now) / 550) : 0;
+
           ctx.fillStyle = "#f8fafc";
           ctx.fillText(ch, x + cellPx / 2, y + cellPx / 2 + 0.5);
 
           if (cellPx >= 18) {
             ctx.fillStyle = isMine ? "#38bdf8" : ownerColor;
             ctx.beginPath();
-            ctx.arc(x + cellPx - 4.5, y + 4.5, Math.max(1.8, cellPx * 0.065), 0, Math.PI * 2);
+            ctx.arc(x + cellPx - 5, y + 5, Math.max(1.8, cellPx * 0.058), 0, Math.PI * 2);
             ctx.fill();
           }
 
-          if (animating && lastAnimatedCell.row === r && lastAnimatedCell.col === c) {
-            const prog = (lastAnimatedCell.until - now) / 550;
+          if (isPop) {
             ctx.strokeStyle = `rgba(56, 189, 248, ${Math.min(1, prog)})`;
-            ctx.lineWidth = 2.5;
+            ctx.lineWidth = 2.6;
             ctx.strokeRect(x + 2, y + 2, cellPx - 4, cellPx - 4);
           }
         }
       }
+    }
+
+    // Visual sequence connector line during Select Word mode
+    if (interactionMode === "select_word" && manualSelection.length >= 2) {
+      ctx.save();
+      ctx.strokeStyle = manualValidation
+        ? (manualValidation.ok ? "rgba(16, 185, 129, 0.72)" : "rgba(244, 63, 94, 0.72)")
+        : "rgba(245, 158, 11, 0.72)";
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      manualSelection.forEach((p, idx) => {
+        const cx = headerW + p.col * cellPx + cellPx / 2;
+        const cy = headerH + p.row * cellPx + cellPx / 2;
+        if (idx === 0) ctx.moveTo(cx, cy);
+        else ctx.lineTo(cx, cy);
+      });
+      ctx.stroke();
+      ctx.restore();
     }
 
     if (animating) {
