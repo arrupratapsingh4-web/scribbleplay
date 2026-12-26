@@ -169,6 +169,15 @@ async def get_network_api(request: Request) -> JSONResponse:
         is_cloud=is_cloud,
         db_backend=room_manager.backend_name,
     )
+    client_host = request.client.host if request.client else ""
+    if not is_cloud and client_host not in {"127.0.0.1", "::1"}:
+        info = {
+            "ok": True,
+            "status": "online",
+            "mode": "public",
+            "port": active_port,
+            "db_backend": room_manager.backend_name,
+        }
     return JSONResponse(info, headers={"Cache-Control": "no-store"})
 
 

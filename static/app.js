@@ -26,16 +26,6 @@
   const recentZonesCard = document.getElementById("recentZonesCard");
   const recentZonesList = document.getElementById("recentZonesList");
   const clearZonesHistoryBtn = document.getElementById("clearZonesHistoryBtn");
-  const networkStatusBadge = document.getElementById("networkStatusBadge");
-  const networkCardNote = document.getElementById("networkCardNote");
-  const networkIpLabel = document.getElementById("networkIpLabel");
-  const networkIpValue = document.getElementById("networkIpValue");
-  const networkUrlLabel = document.getElementById("networkUrlLabel");
-  const networkLanUrl = document.getElementById("networkLanUrl");
-  const copyLanLinkBtn = document.getElementById("copyLanLinkBtn");
-  const refreshNetworkBtn = document.getElementById("refreshNetworkBtn");
-  const networkQrImg = document.getElementById("networkQrImg");
-  const networkQrPlaceholder = document.getElementById("networkQrPlaceholder");
 
   // Create room elements
   const createForm = document.getElementById("createForm");
@@ -168,9 +158,7 @@
   let drawScheduled = false;
   let manualStep = 0;
   const MANUAL_TOTAL_STEPS = 6;
-  let currentLanUrl = "";
-  let currentLanIp = "";
-  let networkRefreshTimer = null;
+  let configuredPublicUrl = "";
 
   function buildApiUrl(path) {
     const cleanPath = path.startsWith("/") ? path : `/${path}`;
@@ -224,7 +212,6 @@
       el.classList.toggle("hidden", k !== name);
     }
     if (name === "home") {
-      refreshNetworkAccess();
       renderRecentZones(true);
     }
     if (name === "game" && roomState) {
@@ -582,88 +569,6 @@
     document.body.removeChild(ta);
   }
 
-  async function refreshNetworkAccess(forceQrReload = false) {
-    try {
-      const res = await fetch(buildApiUrl("/api/network"), { cache: "no-store" });
-      if (!res.ok) throw new Error("Network endpoint unavailable");
-      const info = await res.json();
-
-      networkStatusBadge.textContent = "Online";
-      networkStatusBadge.classList.remove("offline");
-      networkStatusBadge.classList.add("online");
-
-      const isPublic = info.mode === "public";
-      if (networkCardNote) {
-        networkCardNote.textContent = isPublic
-          ? "Share this HTTPS link or scan the QR code to play ScribblePlay with friends from anywhere!"
-          : "Open this link or scan the QR code from another phone, tablet, or laptop on the same local Wi-Fi.";
-      }
-      if (networkIpLabel) networkIpLabel.textContent = isPublic ? "Public Domain" : "PC IPv4 Address";
-      if (networkUrlLabel) networkUrlLabel.textContent = isPublic ? "Public HTTPS URL" : "Local Network URL";
-
-      const detectedIp = info.lan_ip || "";
-      const detectedUrl = info.lan_url || window.location.origin;
-
-      networkIpValue.textContent = detectedIp || "Unavailable (No Wi-Fi/LAN IP)";
-      networkLanUrl.textContent = info.lan_url || "Unavailable on LAN";
-      if (info.lan_url) {
-        networkLanUrl.href = info.lan_url;
-        networkLanUrl.style.pointerEvents = "";
-      } else {
-        networkLanUrl.removeAttribute("href");
-        networkLanUrl.style.pointerEvents = "none";
-      }
-
-      copyLanLinkBtn.disabled = !info.lan_url;
-      const ipChanged = detectedIp !== currentLanIp || detectedUrl !== currentLanUrl;
-      currentLanIp = detectedIp;
-      currentLanUrl = info.lan_url || "";
-
-      if (info.lan_url) {
-        if (ipChanged || forceQrReload || networkQrImg.classList.contains("hidden")) {
-          networkQrImg.dataset.targetUrl = info.lan_url;
-          networkQrImg.src = buildApiUrl(`/api/network/qr.svg?v=${encodeURIComponent(detectedIp)}&t=${Date.now()}`);
-        }
-        networkQrImg.classList.remove("hidden");
-        networkQrPlaceholder.classList.add("hidden");
-      } else {
-        networkQrImg.removeAttribute("src");
-        networkQrImg.dataset.targetUrl = "";
-        networkQrImg.classList.add("hidden");
-        networkQrPlaceholder.textContent = "Connect to Wi-Fi/LAN for QR";
-        networkQrPlaceholder.classList.remove("hidden");
-      }
-    } catch (_) {
-      currentLanIp = "";
-      currentLanUrl = "";
-      networkStatusBadge.textContent = "Offline";
-      networkStatusBadge.classList.remove("online");
-      networkStatusBadge.classList.add("offline");
-      networkIpValue.textContent = "-";
-      networkLanUrl.textContent = "Server offline";
-      networkLanUrl.removeAttribute("href");
-      copyLanLinkBtn.disabled = true;
-      networkQrImg.classList.add("hidden");
-      networkQrPlaceholder.textContent = "Server Offline";
-      networkQrPlaceholder.classList.remove("hidden");
-    }
-  }
-
-  copyLanLinkBtn.addEventListener("click", async () => {
-    if (!currentLanUrl) return;
-    try {
-      await copyTextSafe(currentLanUrl);
-      showToast(`Copied LAN URL: ${currentLanUrl}`);
-    } catch (_) {
-      showToast(`LAN URL: ${currentLanUrl}`);
-    }
-  });
-
-  refreshNetworkBtn.addEventListener("click", async () => {
-    await refreshNetworkAccess(true);
-    showToast("Refreshed local network info.");
-  });
-
   async function rejoinSavedSession(saved) {
     try {
       const res = await fetch(buildApiUrl("/api/rooms/join"), {
@@ -993,9 +898,7 @@
 
   shareInviteBtn.addEventListener("click", async () => {
     if (!roomState) return;
-    const baseShare = currentLanUrl && currentLanIp && window.location.hostname !== currentLanIp
-      ? currentLanUrl
-      : window.location.origin;
+    const baseShare = configuredPublicUrl || window.location.origin;
     const url = `${baseShare}/?room=${encodeURIComponent(roomState.code)}`;
     if (navigator.share) {
       try {
@@ -2036,24 +1939,13 @@
       const res = await fetch(buildApiUrl("/api/config"));
       const cfg = await res.json();
       if (cfg.presets) initPresets(cfg.presets);
+      if (cfg.public_url) configuredPublicUrl = String(cfg.public_url).replace(/\/+$/, "");
       if (cfg.dictionary_size) {
         dictBadge.textContent = `${cfg.dictionary_size.toLocaleString()} English Words`;
       }
     } catch (_) {
       dictBadge.textContent = "English Dictionary Ready";
     }
-
-    clearInterval(networkRefreshTimer);
-    networkRefreshTimer = setInterval(() => {
-      if (currentView === "home") {
-        refreshNetworkAccess();
-      }
-    }, 10000);
-    window.addEventListener("focus", () => {
-      if (currentView === "home") {
-        refreshNetworkAccess();
-      }
-    });
 
     const guestProf = getOrCreateGuestProfile();
     if (!createPlayerName.value) createPlayerName.value = guestProf.name;

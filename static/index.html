@@ -72,48 +72,16 @@
         </button>
       </div>
 
-      <div class="home-panels">
-        <section id="recentZonesCard" class="surface-card sub-card hidden" aria-label="Recent Zones Past 7 Days">
-          <div class="sub-card-head">
-            <div>
-              <h3>Recent Zones (Last 7 Days)</h3>
-              <p class="sub-note">Guest mode only — no signup required. Zones older than 7 days auto-delete.</p>
-            </div>
-            <button id="clearZonesHistoryBtn" type="button" class="btn btn-secondary btn-sm">Clear History</button>
+      <section id="recentZonesCard" class="surface-card sub-card recent-zones-card hidden" aria-label="Recent Zones Past 7 Days">
+        <div class="sub-card-head">
+          <div>
+            <h3>Recent Zones (Last 7 Days)</h3>
+            <p class="sub-note">Guest mode only — no signup required. Zones older than 7 days auto-delete.</p>
           </div>
-          <div id="recentZonesList" class="recent-zones-list"></div>
-        </section>
-
-        <section id="networkAccessCard" class="surface-card sub-card" aria-label="Play on Other Devices">
-          <div class="network-card-top">
-            <div class="network-details">
-              <div class="sub-card-head">
-                <h3>Play on Other Devices</h3>
-                <span id="networkStatusBadge" class="status-badge online">Checking...</span>
-              </div>
-              <p id="networkCardNote" class="sub-note">Open this link or scan the QR code from another phone, tablet, or laptop on the same local Wi-Fi.</p>
-              <div class="network-info-grid">
-                <div class="network-field">
-                  <span id="networkIpLabel" class="network-label">PC IPv4 Address</span>
-                  <code id="networkIpValue" class="network-value">Detecting...</code>
-                </div>
-                <div class="network-field">
-                  <span id="networkUrlLabel" class="network-label">Local Network URL</span>
-                  <a id="networkLanUrl" class="network-link" href="#" target="_blank" rel="noopener noreferrer">Detecting...</a>
-                </div>
-              </div>
-              <div class="btn-row">
-                <button id="copyLanLinkBtn" type="button" class="btn btn-primary btn-sm" disabled>Copy Link</button>
-                <button id="refreshNetworkBtn" type="button" class="btn btn-secondary btn-sm">Refresh IP</button>
-              </div>
-            </div>
-            <div class="network-qr-wrap">
-              <img id="networkQrImg" class="network-qr-img hidden" alt="QR code to open ScribblePlay on another device" width="124" height="124" />
-              <div id="networkQrPlaceholder" class="network-qr-placeholder">QR unavailable</div>
-            </div>
-          </div>
-        </section>
-      </div>
+          <button id="clearZonesHistoryBtn" type="button" class="btn btn-secondary btn-sm">Clear History</button>
+        </div>
+        <div id="recentZonesList" class="recent-zones-list"></div>
+      </section>
 
       <div class="hero-meta-strip">
         <span class="badge-pill">Guest Mode • No Signups</span>
