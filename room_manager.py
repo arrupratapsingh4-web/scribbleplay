@@ -625,6 +625,7 @@ class RoomManager:
                 "filled_cells": int(game.get("filled_cells", 0)),
                 "pending_claim": game.get("pending_claim"),
                 "claimed_words": game.get("claimed_words", []),
+                "claimed_coords": [[r, c] for r, c in sorted(ge._get_claimed_coords_set(game))],
                 "move_history": game.get("move_history", [])[-60:],
                 "winner_ids": game.get("winner_ids", []),
                 "ended_reason": game.get("ended_reason", ""),

@@ -146,8 +146,8 @@ def test_old_unclaimed_and_already_claimed_cannot_be_retroactively_claimed(eng_d
     ok_far, _, d_far, _ = rm.place_letter(code, p2["player_id"], 8, 8, "Q")
     assert ok_far and d_far["pending_claim"] is None
 
-    # Same claimed instance cannot score twice even if tested directly against claim_word
-    # Form T-E-A at row 5, claim TEA, then extend with R at col 3 to claim overlapping TEAR!
+    # Same claimed instance cannot score twice; overlapping TEAR/EAR must be automatically discarded
+    # Form T-E-A at row 5, claim TEA, then extend with R at col 3 -> overlapping coordinates prevent re-use
     assert rm.place_letter(code, p1["player_id"], 5, 0, "T")[0]
     assert rm.place_letter(code, p2["player_id"], 5, 1, "E")[0]
     ok_tea, _, d_tea, _ = rm.place_letter(code, p1["player_id"], 5, 2, "A")
@@ -156,14 +156,11 @@ def test_old_unclaimed_and_already_claimed_cannot_be_retroactively_claimed(eng_d
     assert rm.claim_word(code, p1["player_id"], tea_cand["instance_id"])[0]
     assert p1["score"] == 3
 
-    # Turn passes to p2; placing R at (5,3) completes EAR & TEAR (neither yet claimed!) and does NOT re-offer TEA
+    # Turn passes to p2; placing R at (5,3) shares claimed coordinates (5,1)-(5,2), so TEAR & EAR are auto-discarded
     ok_r, _, d_tear, _ = rm.place_letter(code, p2["player_id"], 5, 3, "R")
-    assert ok_r and d_tear["pending_claim"] is not None
-    tear_words = {c["word"]: c for c in d_tear["pending_claim"]["candidates"]}
-    assert "TEAR" in tear_words and "EAR" in tear_words
-    assert "TEA" not in tear_words
-    assert rm.claim_word(code, p2["player_id"], tear_words["TEAR"]["instance_id"])[0]
-    assert p2["score"] == 4
+    assert ok_r
+    assert d_tear["pending_claim"] is None
+    assert p2["score"] == 0
 
 
 def test_diagonal_ignored_and_occupied_cell_rejected(eng_dict: WordDictionary) -> None:
@@ -443,16 +440,16 @@ def test_manual_validation_rejects_gaps_empty_diagonal_non_dict_and_duplicates(e
     ok_wrong_turn, _, _, _ = rm.claim_manual_word(code, pid, [[2, 2], [2, 3], [2, 4]])
     assert not ok_wrong_turn
 
-    # Case 8: Next player attempts claiming the SAME exact cell sequence B3..D3 -> rejected as already claimed
+    # Case 8: Next player attempts claiming the SAME exact cell sequence B3..D3 -> rejected with coordinate ownership msg
     ok_dup, msg_dup, _ = rm.validate_manual_word(code, next_pid, [[2, 1], [2, 2], [2, 3]])
-    assert not ok_dup and msg_dup == "This word has already been claimed."
+    assert not ok_dup and msg_dup == "These letters have already been used in a claimed word."
 
-    # Case 9: Next player claims DIFFERENT overlapping sequence TEAR (B3..E3) -> allowed!
-    ok_ov, _, res_ov = rm.validate_manual_word(code, next_pid, [[2, 1], [2, 2], [2, 3], [2, 4]])
-    assert ok_ov and res_ov["word"] == "TEAR" and res_ov["score"] == 4
+    # Case 9: Next player attempts overlapping sequence TEAR (B3..E3) sharing B3..D3 -> rejected permanently!
+    ok_ov, msg_ov, _ = rm.validate_manual_word(code, next_pid, [[2, 1], [2, 2], [2, 3], [2, 4]])
+    assert not ok_ov and msg_ov == "These letters have already been used in a claimed word."
     p_second = next(p for p in room["players"] if p["player_id"] == next_pid)
-    assert rm.claim_manual_word(code, next_pid, [[2, 1], [2, 2], [2, 3], [2, 4]])[0]
-    assert p_second["score"] == 4
+    assert not rm.claim_manual_word(code, next_pid, [[2, 1], [2, 2], [2, 3], [2, 4]])[0]
+    assert p_second["score"] == 0
 
 
 def test_manual_claim_syncs_across_two_websockets_without_leaking_selection() -> None:
@@ -684,6 +681,102 @@ def test_seven_day_zone_retention_and_pruning(tmp_path: Path) -> None:
     with sqlite3.connect(str(db_file)) as conn:
         codes_in_db = {r[0] for r in conn.execute("SELECT code FROM rooms").fetchall()}
     assert codes_in_db == {recent_room["code"]}
+
+
+def test_coordinate_claim_ownership_and_auto_discard_contained_words(eng_dict: WordDictionary) -> None:
+    """Verify coordinate ownership, exact error messages, auto-discarding, and independent word instances."""
+    rm, room, p1, p2 = _make_room_playing(10, eng_dict)
+    code = room["code"]
+
+    # Place E A T E N at D2..H2 (row=1, cols 3..7), skipping intermediate auto-claims
+    for r, c, ch in [(1, 3, "E"), (1, 4, "A"), (1, 5, "T"), (1, 6, "E"), (1, 7, "N")]:
+        pid = room["game"]["current_turn_player_id"]
+        ok, _, d, _ = rm.place_letter(code, pid, r, c, ch)
+        assert ok
+        if d["pending_claim"] is not None:
+            assert rm.claim_word(code, pid, "__SKIP__")[0]
+
+    # Player claims EATEN at D2:H2 -> all 5 coordinates locked permanently
+    claimer = room["game"]["current_turn_player_id"]
+    claimer_p = p1 if p1["player_id"] == claimer else p2
+    ok_eaten, _, res_eaten, _ = rm.claim_manual_word(code, claimer, [[1, 3], [1, 4], [1, 5], [1, 6], [1, 7]])
+    assert ok_eaten and res_eaten["claimed"]["word"] == "EATEN"
+    assert claimer_p["score"] == 5
+
+    # Next player attempts TEN (F2:H2) using EATEN's coordinates -> REJECT
+    other_pid = room["game"]["current_turn_player_id"]
+    ok_ten, msg_ten, _ = rm.validate_manual_word(code, other_pid, [[1, 5], [1, 6], [1, 7]])
+    assert not ok_ten and msg_ten == "These letters have already been used in a claimed word."
+    assert not rm.claim_manual_word(code, other_pid, [[1, 5], [1, 6], [1, 7]])[0]
+
+    # Next player attempts EAT (D2:F2) using EATEN's coordinates -> REJECT
+    ok_eat, msg_eat, _ = rm.validate_manual_word(code, other_pid, [[1, 3], [1, 4], [1, 5]])
+    assert not ok_eat and msg_eat == "These letters have already been used in a claimed word."
+
+    # Partially overlapping: place 'S' at I2 (1,8) -> TENS (F2:I2) must NOT be offered by auto-detect & manual must reject
+    ok_s, _, d_s, _ = rm.place_letter(code, other_pid, 1, 8, "S")
+    assert ok_s and d_s["pending_claim"] is None
+    cur_pid = room["game"]["current_turn_player_id"]
+    ok_tens, msg_tens, _ = rm.validate_manual_word(code, cur_pid, [[1, 5], [1, 6], [1, 7], [1, 8]])
+    assert not ok_tens and msg_tens == "These letters have already been used in a claimed word."
+
+    # Completely separate unused coordinates A5:C5 (row=4, cols 0..2) with T E N -> ACCEPT!
+    for r, c, ch in [(4, 0, "T"), (4, 1, "E"), (4, 2, "N")]:
+        pid = room["game"]["current_turn_player_id"]
+        ok, _, d, _ = rm.place_letter(code, pid, r, c, ch)
+        assert ok
+        if d["pending_claim"] is not None:
+            # Skip so we also test manual claim of TEN at unused coordinates (if skipped -> wait: auto-claim can also claim TEN!)
+            rm.claim_word(code, pid, "__SKIP__")
+
+    ten_claimer = room["game"]["current_turn_player_id"]
+    ok_ten_new, msg_ten_new, res_ten_new = rm.validate_manual_word(code, ten_claimer, [[4, 0], [4, 1], [4, 2]])
+    assert ok_ten_new, msg_ten_new
+    assert res_ten_new["word"] == "TEN" and res_ten_new["score"] == 3
+    assert rm.claim_manual_word(code, ten_claimer, [[4, 0], [4, 1], [4, 2]])[0]
+
+    # Section 6 test: Place T E N T at A7:D7, claim TENT -> TEN (A7:C7) discarded forever!
+    for r, c, ch in [(6, 0, "T"), (6, 1, "E"), (6, 2, "N"), (6, 3, "T")]:
+        pid = room["game"]["current_turn_player_id"]
+        ok, _, d, _ = rm.place_letter(code, pid, r, c, ch)
+        assert ok
+        if r == 6 and c == 3 and d["pending_claim"] is not None:
+            tent_cand = next(x for x in d["pending_claim"]["candidates"] if x["word"] == "TENT")
+            assert rm.claim_word(code, pid, tent_cand["instance_id"])[0]
+        elif d["pending_claim"] is not None:
+            rm.claim_word(code, pid, "__SKIP__")
+
+    p_next = room["game"]["current_turn_player_id"]
+    ok_sub1, msg_sub1, _ = rm.validate_manual_word(code, p_next, [[6, 0], [6, 1], [6, 2]])
+    assert not ok_sub1 and msg_sub1 == "These letters have already been used in a claimed word."
+
+    # Also verify S E A T at A8:D8 -> claiming SEAT discards BOTH valid subwords SEA (A8:C8) and EAT (B8:D8)
+    for r, c, ch in [(7, 0, "S"), (7, 1, "E"), (7, 2, "A"), (7, 3, "T")]:
+        pid = room["game"]["current_turn_player_id"]
+        ok, _, d, _ = rm.place_letter(code, pid, r, c, ch)
+        assert ok
+        if r == 7 and c == 3 and d["pending_claim"] is not None:
+            seat_cand = next(x for x in d["pending_claim"]["candidates"] if x["word"] == "SEAT")
+            assert rm.claim_word(code, pid, seat_cand["instance_id"])[0]
+        elif d["pending_claim"] is not None:
+            rm.claim_word(code, pid, "__SKIP__")
+
+    p_after_seat = room["game"]["current_turn_player_id"]
+    ok_sea, msg_sea, _ = rm.validate_manual_word(code, p_after_seat, [[7, 0], [7, 1], [7, 2]])
+    assert not ok_sea and msg_sea == "These letters have already been used in a claimed word."
+    ok_eat2, msg_eat2, _ = rm.validate_manual_word(code, p_after_seat, [[7, 1], [7, 2], [7, 3]])
+    assert not ok_eat2 and msg_eat2 == "These letters have already been used in a claimed word."
+
+    # Same word (TEN) at a third unused span A9:C9 (row=8, cols 0..2) via direct placement claim -> ACCEPT!
+    for r, c, ch in [(8, 0, "T"), (8, 1, "E")]:
+        pid = room["game"]["current_turn_player_id"]
+        assert rm.place_letter(code, pid, r, c, ch)[0]
+    pid_fin = room["game"]["current_turn_player_id"]
+    ok_fin, _, d_fin, _ = rm.place_letter(code, pid_fin, 8, 2, "N")
+    assert ok_fin and d_fin["pending_claim"] is not None
+    ten_fin = next(c for c in d_fin["pending_claim"]["candidates"] if c["word"] == "TEN")
+    assert rm.claim_word(code, pid_fin, ten_fin["instance_id"])[0]
+
 
 
 

@@ -1316,6 +1316,9 @@
         ? `Selected (${manualSelection.length}): ${previewLetters}  [${coordList}]`
         : "Click occupied letters on the board to select a word (click again to deselect).";
 
+      const claimedSet = getClaimedCellSet();
+      const hasClaimedOverlap = manualSelection.some((p) => claimedSet.has(`${p.row},${p.col}`));
+
       // Update floating word preview HUD over board stage
       if (floatingWordHud) {
         floatingWordHud.classList.remove("hidden", "valid", "invalid");
@@ -1325,8 +1328,9 @@
         } else {
           for (const p of manualSelection) {
             const ch = roomState?.game?.board?.[p.row]?.[p.col] || ".";
+            const isLocked = claimedSet.has(`${p.row},${p.col}`);
             const chip = document.createElement("span");
-            chip.className = "hud-mini-tile" + (ch === "." ? " empty" : "");
+            chip.className = "hud-mini-tile" + (ch === "." ? " empty" : (isLocked ? " claimed" : ""));
             chip.textContent = ch === "." ? "□" : ch;
             hudTilePreview.appendChild(chip);
           }
@@ -1336,10 +1340,13 @@
           hudStatusText.textContent = manualValidation.ok
             ? `${manualValidation.word} • +${manualValidation.score} pts (${manualValidation.direction_label})`
             : (manualValidation.message || "Invalid selection.");
+        } else if (hasClaimedOverlap) {
+          floatingWordHud.classList.add("invalid");
+          hudStatusText.textContent = "These letters have already been used in a claimed word.";
         } else {
           hudStatusText.textContent = manualSelection.length
             ? "Click Validate Word below to check dictionary & score."
-            : "Tap occupied letters on the board (L→R horizontal or Bottom→Top vertical).";
+            : "Tap unclaimed occupied letters on the board (claimed violet tiles cannot be reused).";
         }
       }
 
@@ -1358,6 +1365,12 @@
           claimManualBtn.classList.add("hidden");
           claimManualBtn.disabled = true;
         }
+      } else if (hasClaimedOverlap) {
+        manualFeedback.classList.remove("hidden", "valid", "invalid");
+        manualFeedback.classList.add("invalid");
+        manualFeedback.textContent = "These letters have already been used in a claimed word.";
+        claimManualBtn.classList.add("hidden");
+        claimManualBtn.disabled = true;
       } else {
         manualFeedback.classList.add("hidden");
         manualFeedback.textContent = "";
@@ -1694,6 +1707,23 @@
     }
   });
 
+  function getClaimedCellSet() {
+    const out = new Set();
+    const g = roomState?.game;
+    if (!g) return out;
+    for (const pair of g.claimed_coords || []) {
+      if (Array.isArray(pair) && pair.length === 2) {
+        out.add(`${pair[0]},${pair[1]}`);
+      }
+    }
+    for (const cw of g.claimed_words || []) {
+      for (const [rr, cc] of cw.cells || []) {
+        out.add(`${rr},${cc}`);
+      }
+    }
+    return out;
+  }
+
   function requestDraw() {
     if (drawScheduled) return;
     drawScheduled = true;
@@ -1721,13 +1751,8 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, totalW, totalH);
 
-    // Build fast lookup sets for claimed cells and pending-candidate cells
-    const claimedCells = new Set();
-    for (const cw of g.claimed_words || []) {
-      for (const [rr, cc] of cw.cells || []) {
-        claimedCells.add(`${rr},${cc}`);
-      }
-    }
+    // Build fast lookup sets for claimed coordinates and pending-candidate cells
+    const claimedCells = getClaimedCellSet();
     const pendingCells = new Set();
     if (g.pending_claim && Array.isArray(g.pending_claim.candidates)) {
       for (const cand of g.pending_claim.candidates) {
@@ -1807,21 +1832,23 @@
           const tw = cellPx - pad * 2;
           const th = cellPx - pad * 2;
 
-          ctx.fillStyle = isMine ? "#1b283f" : "#1a1f2e";
+          ctx.fillStyle = isClaimed ? "#211c37" : (isMine ? "#1b283f" : "#1a1f2e");
           ctx.fillRect(tx, ty, tw, th);
 
           // Top specular sheen
-          ctx.fillStyle = "rgba(255, 255, 255, 0.09)";
+          ctx.fillStyle = isClaimed ? "rgba(167, 139, 250, 0.16)" : "rgba(255, 255, 255, 0.09)";
           ctx.fillRect(tx, ty, tw, Math.max(1, Math.round(th * 0.14)));
 
-          // Owner color wash
-          ctx.fillStyle = isMine ? "rgba(56, 189, 248, 0.14)" : hexToRgba(ownerColor, 0.14);
-          ctx.fillRect(tx, ty, tw, th);
+          // Owner color wash (muted when coordinate is already claimed/locked)
+          if (!isClaimed) {
+            ctx.fillStyle = isMine ? "rgba(56, 189, 248, 0.14)" : hexToRgba(ownerColor, 0.14);
+            ctx.fillRect(tx, ty, tw, th);
+          }
         }
 
-        // Claimed word soft tint
+        // Distinct claimed-coordinate lock overlay
         if (isClaimed) {
-          ctx.fillStyle = isHoveredClaim ? "rgba(139, 92, 246, 0.34)" : "rgba(139, 92, 246, 0.11)";
+          ctx.fillStyle = isHoveredClaim ? "rgba(139, 92, 246, 0.34)" : "rgba(139, 92, 246, 0.14)";
           ctx.fillRect(x + 1, y + 1, cellPx - 2, cellPx - 2);
         }
 
@@ -1831,9 +1858,11 @@
           ctx.fillRect(x + 1, y + 1, cellPx - 2, cellPx - 2);
         }
 
-        // Manual word selection highlight (private to active selecting player)
+        // Manual word selection highlight (red immediately if touching already-claimed coordinate)
         if (isManualSel) {
-          if (manualValidation) {
+          if (isClaimed) {
+            ctx.fillStyle = "rgba(244, 63, 94, 0.32)";
+          } else if (manualValidation) {
             ctx.fillStyle = manualValidation.ok ? "rgba(16, 185, 129, 0.28)" : "rgba(244, 63, 94, 0.24)";
           } else {
             ctx.fillStyle = "rgba(245, 158, 11, 0.24)";
@@ -1843,7 +1872,7 @@
 
         // Cell frame border
         if (isManualSel) {
-          ctx.strokeStyle = manualValidation ? (manualValidation.ok ? "#10b981" : "#f43f5e") : "#f59e0b";
+          ctx.strokeStyle = isClaimed ? "#f43f5e" : (manualValidation ? (manualValidation.ok ? "#10b981" : "#f43f5e") : "#f59e0b");
           ctx.lineWidth = 2.4;
         } else if (isSelected) {
           ctx.strokeStyle = "#38bdf8";
@@ -1851,6 +1880,9 @@
         } else if (isHoveredClaim || isPendingCand) {
           ctx.strokeStyle = isPendingCand ? "#f59e0b" : "#a78bfa";
           ctx.lineWidth = 1.6;
+        } else if (isClaimed) {
+          ctx.strokeStyle = "rgba(167, 139, 250, 0.72)";
+          ctx.lineWidth = 1.35;
         } else if (!isEmpty) {
           ctx.strokeStyle = isMine ? "rgba(56, 189, 248, 0.72)" : hexToRgba(ownerColor, 0.65);
           ctx.lineWidth = 1.3;
@@ -1863,15 +1895,28 @@
         }
         ctx.strokeRect(x + 1, y + 1, cellPx - 2, cellPx - 2);
 
-        // Placed letter text + owner accent + entrance pop
+        // Placed letter text + owner/claimed indicator + entrance pop
         if (!isEmpty) {
           const isPop = animating && lastAnimatedCell.row === r && lastAnimatedCell.col === c;
           const prog = isPop ? Math.max(0, (lastAnimatedCell.until - now) / 550) : 0;
 
-          ctx.fillStyle = "#f8fafc";
+          ctx.fillStyle = isClaimed ? "#e9d5ff" : "#f8fafc";
           ctx.fillText(ch, x + cellPx / 2, y + cellPx / 2 + 0.5);
 
           if (cellPx >= 18) {
+            if (isClaimed) {
+              // Subtle top-left violet diamond badge indicating coordinate is claimed/locked
+              const bx = x + 5.5;
+              const by = y + 5.5;
+              ctx.fillStyle = "#a78bfa";
+              ctx.beginPath();
+              ctx.moveTo(bx, by - 2.6);
+              ctx.lineTo(bx + 2.6, by);
+              ctx.lineTo(bx, by + 2.6);
+              ctx.lineTo(bx - 2.6, by);
+              ctx.closePath();
+              ctx.fill();
+            }
             ctx.fillStyle = isMine ? "#38bdf8" : ownerColor;
             ctx.beginPath();
             ctx.arc(x + cellPx - 5, y + 5, Math.max(1.8, cellPx * 0.058), 0, Math.PI * 2);

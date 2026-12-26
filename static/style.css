@@ -1020,6 +1020,12 @@ input:focus {
   color: #fda4af;
 }
 
+.hud-mini-tile.claimed {
+  background: rgba(244, 63, 94, 0.2);
+  border-color: rgba(244, 63, 94, 0.65);
+  color: #fecdd3;
+}
+
 .hud-status-text {
   font-size: 11.5px;
   color: var(--text-secondary);
