@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SCRIBBLE — Multiplayer Word Strategy</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <!-- 1. HOME PAGE -->
+  <section id="view-home" class="view">
+    <div class="home-shell">
+      <div class="hero-tiles" aria-hidden="true">
+        <div class="hero-tile">S<span class="pt">1</span></div>
+        <div class="hero-tile">C<span class="pt">1</span></div>
+        <div class="hero-tile">R<span class="pt">1</span></div>
+        <div class="hero-tile">I<span class="pt">1</span></div>
+        <div class="hero-tile">B<span class="pt">1</span></div>
+        <div class="hero-tile">B<span class="pt">1</span></div>
+        <div class="hero-tile">L<span class="pt">1</span></div>
+        <div class="hero-tile">E<span class="pt">1</span></div>
+      </div>
+      <div>
+        <h1 class="hero-title">SCRIBBLE</h1>
+        <p class="hero-subtitle">Place letters. Create words. Outsmart your opponents.</p>
+      </div>
+
+      <div id="resumeBanner" class="glass-card hidden" style="max-width:520px;padding:14px 18px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+          <div style="text-align:left;">
+            <div style="font-size:12px;color:#94a3b8;">Active session saved</div>
+            <div id="resumeBannerText" style="font-weight:700;font-size:14px;">Room</div>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button id="resumeSessionBtn" class="btn btn-primary btn-sm">Resume</button>
+            <button id="clearSavedBtn" class="btn btn-secondary btn-sm">Dismiss</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="home-actions">
+        <button id="goCreateBtn" class="portal-btn primary">
+          <span class="btn-kicker">Host Match</span>
+          <span class="btn-main">BUILD A ROOM</span>
+          <span class="btn-desc">Pick a grid from 6×6 up to 100×100, get an invite code, and start when ready.</span>
+        </button>
+
+        <button id="goJoinBtn" class="portal-btn">
+          <span class="btn-kicker">Enter Code</span>
+          <span class="btn-main">JOIN A ROOM</span>
+          <span class="btn-desc">Join friends live or reconnect with your room code and name anytime.</span>
+        </button>
+      </div>
+
+      <section id="networkAccessCard" class="network-card glass-card" aria-label="Play on Other Devices">
+        <div class="network-card-top">
+          <div class="network-details">
+            <div class="network-header-row">
+              <h3>Play on Other Devices</h3>
+              <span id="networkStatusBadge" class="status-badge online">Checking...</span>
+            </div>
+            <p id="networkCardNote" class="network-note">Open this link or scan the QR code from another phone, tablet, or laptop on the same local Wi-Fi.</p>
+            <div class="network-info-grid">
+              <div class="network-field">
+                <span id="networkIpLabel" class="network-label">PC IPv4 Address</span>
+                <code id="networkIpValue" class="network-value">Detecting...</code>
+              </div>
+              <div class="network-field">
+                <span id="networkUrlLabel" class="network-label">Local Network URL</span>
+                <a id="networkLanUrl" class="network-link" href="#" target="_blank" rel="noopener noreferrer">Detecting...</a>
+              </div>
+            </div>
+            <div class="network-actions">
+              <button id="copyLanLinkBtn" type="button" class="btn btn-primary btn-sm" disabled>Copy Link</button>
+              <button id="refreshNetworkBtn" type="button" class="btn btn-secondary btn-sm">Refresh IP</button>
+            </div>
+          </div>
+          <div class="network-qr-wrap">
+            <img id="networkQrImg" class="network-qr-img hidden" alt="QR code to open Scribble on local Wi-Fi" width="132" height="132" />
+            <div id="networkQrPlaceholder" class="network-qr-placeholder">QR unavailable</div>
+          </div>
+        </div>
+      </section>
+
+      <div class="hero-meta-strip">
+        <span class="badge-pill">Real-Time WebSocket Sync</span>
+        <span class="badge-pill">6×6 to 100×100 Grids</span>
+        <span class="badge-pill">Left→Right &amp; Bottom→Top Words</span>
+        <span id="dictBadge" class="badge-pill">Loading Dictionary...</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. BUILD A ROOM -->
+  <section id="view-create" class="view hidden">
+    <div class="card-shell">
+      <form id="createForm" class="glass-card">
+        <div class="card-header">
+          <h2>Build a Room</h2>
+          <button type="button" class="back-link" data-nav="home">← Back</button>
+        </div>
+
+        <div id="createError" class="error-banner hidden"></div>
+
+        <div class="field">
+          <label for="createPlayerName">Your Player Name</label>
+          <input id="createPlayerName" type="text" maxlength="24" placeholder="e.g. Arru" required />
+        </div>
+
+        <div class="field">
+          <label>Board Size Presets (Square N×N)</label>
+          <div id="presetButtons" class="presets-grid"></div>
+        </div>
+
+        <div class="inline-pair">
+          <div class="field">
+            <label for="customSizeInput">Custom Size (6 – 100)</label>
+            <input id="customSizeInput" type="number" min="6" max="100" value="10" required />
+          </div>
+          <div class="field">
+            <label for="minWordLengthInput">Min Word Length (Configurable)</label>
+            <input id="minWordLengthInput" type="number" min="2" max="10" value="3" required />
+          </div>
+        </div>
+
+        <div style="font-size:12.5px;color:#94a3b8;line-height:1.45;">
+          Rules: One A–Z letter per turn on any empty cell. Words form strictly Left → Right and Bottom → Top (no diagonals). Claim up to 1 newly completed word per placement (1 pt per letter).
+        </div>
+
+        <button id="createRoomSubmit" type="submit" class="btn btn-primary">Create Room</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- 3. JOIN A ROOM -->
+  <section id="view-join" class="view hidden">
+    <div class="card-shell">
+      <form id="joinForm" class="glass-card">
+        <div class="card-header">
+          <h2>Join a Room</h2>
+          <button type="button" class="back-link" data-nav="home">← Back</button>
+        </div>
+
+        <div id="joinError" class="error-banner hidden"></div>
+
+        <div class="field">
+          <label for="joinRoomCode">Room Invitation Code</label>
+          <input id="joinRoomCode" class="code-input" type="text" maxlength="12" placeholder="ABC123" required />
+        </div>
+
+        <div class="field">
+          <label for="joinPlayerName">Player Name</label>
+          <input id="joinPlayerName" type="text" maxlength="24" placeholder="Enter your name (or previous name to rejoin)" required />
+        </div>
+
+        <button id="joinRoomSubmit" type="submit" class="btn btn-primary">Join Room</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- 4. MULTIPLAYER ROOM LOBBY -->
+  <section id="view-lobby" class="view hidden">
+    <div class="card-shell">
+      <div class="glass-card wide">
+        <div class="card-header">
+          <h2>Room Lobby</h2>
+          <button id="leaveLobbyBtn" type="button" class="back-link">Leave</button>
+        </div>
+
+        <div class="invite-box">
+          <div>
+            <div style="font-size:11.5px;color:#a5b4fc;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;">Invitation Code</div>
+            <div id="lobbyCode" class="invite-code-value">------</div>
+            <div id="lobbyMeta" style="font-size:12.5px;color:#cbd5e1;margin-top:4px;">Board: 10×10 • Host: -</div>
+          </div>
+          <div class="invite-actions">
+            <button id="copyCodeBtn" type="button" class="btn btn-secondary btn-sm">Copy Code</button>
+            <button id="shareInviteBtn" type="button" class="btn btn-primary btn-sm">Share Invite</button>
+          </div>
+        </div>
+
+        <div class="waiting-indicator">
+          <span class="pulse-dot"></span>
+          <span id="lobbyWaitingText">Waiting for players to join...</span>
+        </div>
+
+        <div class="field">
+          <label>Players in Lobby (<span id="lobbyPlayerCount">0</span>)</label>
+          <div id="lobbyPlayers" class="lobby-players"></div>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+          <span id="lobbyHint" style="font-size:13px;color:#94a3b8;">Only the host can start the game.</span>
+          <button id="startGameBtn" type="button" class="btn btn-primary hidden">Start Game</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5. REAL-TIME MULTIPLAYER GAME BOARD -->
+  <section id="view-game" class="view hidden">
+    <div class="game-shell">
+      <header class="topbar">
+        <div class="topbar-left">
+          <span class="brand-mini">SCRIBBLE</span>
+          <button id="gameCodeBadge" class="badge-pill" style="cursor:pointer;border-color:rgba(129,140,248,0.45);" title="Click to copy invitation code">Room: ------</button>
+          <span id="gameBoardSpec" class="badge-pill">10×10</span>
+          <span id="wsStatusPill" class="badge-pill">Connected</span>
+        </div>
+
+        <div id="turnBanner" class="turn-pill">Turn: -</div>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <button id="passTurnBtn" class="btn btn-secondary btn-sm hidden">Pass Disconnected Turn</button>
+          <button id="resetGameBtn" class="btn btn-secondary btn-sm hidden">Reset Board</button>
+          <button id="endGameBtn" class="btn btn-danger btn-sm hidden">End Game</button>
+          <button id="leaveGameBtn" class="btn btn-secondary btn-sm">Leave</button>
+        </div>
+      </header>
+
+      <main class="game-main">
+        <div class="board-column">
+          <div class="board-toolbar">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <div class="mode-switch" role="group" aria-label="Turn interaction mode">
+                <button id="modePlaceBtn" type="button" class="mode-btn active">Place Letter</button>
+                <button id="modeSelectWordBtn" type="button" class="mode-btn">Select Word</button>
+              </div>
+              <span id="selectedCellBadge" class="selected-readout">Selected: None</span>
+              <span id="pendingBanner" class="tag tag-host hidden">Claim pending</span>
+            </div>
+            <div class="zoom-group">
+              <button id="zoomOutBtn" class="btn btn-secondary btn-sm" title="Zoom out">−</button>
+              <span id="zoomLabel" class="badge-pill">100%</span>
+              <button id="zoomInBtn" class="btn btn-secondary btn-sm" title="Zoom in">+</button>
+              <button id="zoomFitBtn" class="btn btn-secondary btn-sm" title="Fit board">Fit</button>
+            </div>
+          </div>
+
+          <div id="boardViewport" class="board-viewport">
+            <canvas id="boardCanvas"></canvas>
+          </div>
+
+          <div class="placement-dock">
+            <div id="placeLetterControls">
+              <div class="placement-header">
+                <span id="placementInstruction" class="selected-readout">Select an empty cell, pick or type A–Z, and confirm placement.</span>
+                <div class="placement-controls">
+                  <input id="letterInput" class="letter-input" type="text" maxlength="1" placeholder="A" aria-label="Letter to place" />
+                  <button id="confirmMoveBtn" class="btn btn-primary btn-sm" disabled>Place Letter</button>
+                  <button id="clearSelectionBtn" class="btn btn-secondary btn-sm">Clear</button>
+                </div>
+              </div>
+              <div id="keyboardRack" class="keyboard-rack" aria-label="Alphabet selector" style="margin-top:10px;"></div>
+            </div>
+
+            <div id="manualSelectControls" class="hidden">
+              <div class="placement-header">
+                <div>
+                  <div id="manualPreviewText" class="selected-readout">Click occupied letters on the board to select a word.</div>
+                  <div id="manualFeedback" class="manual-feedback hidden"></div>
+                </div>
+                <div class="placement-controls">
+                  <button id="validateManualBtn" type="button" class="btn btn-secondary btn-sm" disabled>Validate Word</button>
+                  <button id="claimManualBtn" type="button" class="btn btn-primary btn-sm hidden" disabled>Claim Word</button>
+                  <button id="clearManualBtn" type="button" class="btn btn-secondary btn-sm">Clear Selection</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="sidebar">
+          <section class="panel">
+            <div class="panel-title">
+              <span>Live Scoreboard</span>
+              <span id="turnCounterBadge">Turn #1</span>
+            </div>
+            <div id="scoreboardList" class="scroll-list"></div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-title">
+              <span>Claimed Words</span>
+              <span id="claimedCountBadge">0</span>
+            </div>
+            <div id="claimedWordsList" class="scroll-list">
+              <div style="font-size:12.5px;color:#64748b;">No words claimed yet.</div>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-title">
+              <span>Recent Moves</span>
+              <span id="movesCountBadge">0</span>
+            </div>
+            <div id="moveHistoryList" class="scroll-list">
+              <div style="font-size:12.5px;color:#64748b;">No moves played yet.</div>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-title">
+              <span>Rules &amp; Config</span>
+            </div>
+            <div id="rulesSummaryBox" style="font-size:12px;color:#94a3b8;line-height:1.45;"></div>
+          </section>
+        </aside>
+      </main>
+    </div>
+  </section>
+
+  <!-- AVAILABLE WORDS CLAIM POPUP -->
+  <div id="claimModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div>
+        <div style="font-size:11px;color:#38bdf8;font-weight:800;letter-spacing:0.1em;text-transform:uppercase;">Word Completed!</div>
+        <h3 style="font-size:20px;margin-top:4px;">Choose ONE word to claim</h3>
+        <p id="claimSubtitle" style="font-size:13px;color:#94a3b8;margin-top:4px;">
+          Only words completed by this placement are eligible. Previously completed words cannot be claimed later.
+        </p>
+      </div>
+      <div id="claimOptions" class="claim-list"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button id="skipClaimBtn" class="btn btn-secondary btn-sm">Skip Claim (0 pts)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- CONFIRMATION MODAL (Reset / End Game) -->
+  <div id="confirmModal" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width:400px;">
+      <h3 id="confirmTitle" style="font-size:18px;">Confirm Action</h3>
+      <p id="confirmBody" style="font-size:13.5px;color:#cbd5e1;line-height:1.5;"></p>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button id="confirmCancelBtn" class="btn btn-secondary btn-sm">Cancel</button>
+        <button id="confirmOkBtn" class="btn btn-danger btn-sm">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- GAME FINISHED OVERLAY -->
+  <div id="finishedModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div style="font-size:11.5px;color:#fbbf24;font-weight:800;letter-spacing:0.1em;text-transform:uppercase;">Match Complete</div>
+      <h2 id="winnerBanner" style="font-size:24px;">Game Over</h2>
+      <p id="finishedReason" style="font-size:13px;color:#94a3b8;"></p>
+      <div id="finalStandings" class="lobby-players"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px;">
+        <button id="finishedHomeBtn" class="btn btn-primary">Return to Home</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

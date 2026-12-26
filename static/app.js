@@ -1,0 +1,1621 @@
+(() => {
+  "use strict";
+
+  const SESSION_KEY = "scribble_active_session_v1";
+  const PRESET_DEFAULT = [6, 8, 10, 12, 15, 20, 25, 50, 75, 100];
+
+  const views = {
+    home: document.getElementById("view-home"),
+    create: document.getElementById("view-create"),
+    join: document.getElementById("view-join"),
+    lobby: document.getElementById("view-lobby"),
+    game: document.getElementById("view-game"),
+  };
+
+  // Home & navigation elements
+  const dictBadge = document.getElementById("dictBadge");
+  const resumeBanner = document.getElementById("resumeBanner");
+  const resumeBannerText = document.getElementById("resumeBannerText");
+  const resumeSessionBtn = document.getElementById("resumeSessionBtn");
+  const clearSavedBtn = document.getElementById("clearSavedBtn");
+  const goCreateBtn = document.getElementById("goCreateBtn");
+  const goJoinBtn = document.getElementById("goJoinBtn");
+  const networkStatusBadge = document.getElementById("networkStatusBadge");
+  const networkCardNote = document.getElementById("networkCardNote");
+  const networkIpLabel = document.getElementById("networkIpLabel");
+  const networkIpValue = document.getElementById("networkIpValue");
+  const networkUrlLabel = document.getElementById("networkUrlLabel");
+  const networkLanUrl = document.getElementById("networkLanUrl");
+  const copyLanLinkBtn = document.getElementById("copyLanLinkBtn");
+  const refreshNetworkBtn = document.getElementById("refreshNetworkBtn");
+  const networkQrImg = document.getElementById("networkQrImg");
+  const networkQrPlaceholder = document.getElementById("networkQrPlaceholder");
+
+  // Create room elements
+  const createForm = document.getElementById("createForm");
+  const createPlayerName = document.getElementById("createPlayerName");
+  const presetButtons = document.getElementById("presetButtons");
+  const customSizeInput = document.getElementById("customSizeInput");
+  const minWordLengthInput = document.getElementById("minWordLengthInput");
+  const createError = document.getElementById("createError");
+
+  // Join room elements
+  const joinForm = document.getElementById("joinForm");
+  const joinRoomCode = document.getElementById("joinRoomCode");
+  const joinPlayerName = document.getElementById("joinPlayerName");
+  const joinError = document.getElementById("joinError");
+
+  // Lobby elements
+  const lobbyCode = document.getElementById("lobbyCode");
+  const lobbyMeta = document.getElementById("lobbyMeta");
+  const copyCodeBtn = document.getElementById("copyCodeBtn");
+  const shareInviteBtn = document.getElementById("shareInviteBtn");
+  const lobbyWaitingText = document.getElementById("lobbyWaitingText");
+  const lobbyPlayerCount = document.getElementById("lobbyPlayerCount");
+  const lobbyPlayers = document.getElementById("lobbyPlayers");
+  const lobbyHint = document.getElementById("lobbyHint");
+  const startGameBtn = document.getElementById("startGameBtn");
+  const leaveLobbyBtn = document.getElementById("leaveLobbyBtn");
+
+  // Game elements
+  const gameCodeBadge = document.getElementById("gameCodeBadge");
+  const gameBoardSpec = document.getElementById("gameBoardSpec");
+  const wsStatusPill = document.getElementById("wsStatusPill");
+  const turnBanner = document.getElementById("turnBanner");
+  const passTurnBtn = document.getElementById("passTurnBtn");
+  const resetGameBtn = document.getElementById("resetGameBtn");
+  const endGameBtn = document.getElementById("endGameBtn");
+  const leaveGameBtn = document.getElementById("leaveGameBtn");
+
+  const boardViewport = document.getElementById("boardViewport");
+  const boardCanvas = document.getElementById("boardCanvas");
+  const ctx = boardCanvas.getContext("2d");
+  const selectedCellBadge = document.getElementById("selectedCellBadge");
+  const pendingBanner = document.getElementById("pendingBanner");
+  const zoomOutBtn = document.getElementById("zoomOutBtn");
+  const zoomInBtn = document.getElementById("zoomInBtn");
+  const zoomFitBtn = document.getElementById("zoomFitBtn");
+  const zoomLabel = document.getElementById("zoomLabel");
+
+  const placementInstruction = document.getElementById("placementInstruction");
+  const modePlaceBtn = document.getElementById("modePlaceBtn");
+  const modeSelectWordBtn = document.getElementById("modeSelectWordBtn");
+  const placeLetterControls = document.getElementById("placeLetterControls");
+  const manualSelectControls = document.getElementById("manualSelectControls");
+  const manualPreviewText = document.getElementById("manualPreviewText");
+  const manualFeedback = document.getElementById("manualFeedback");
+  const validateManualBtn = document.getElementById("validateManualBtn");
+  const claimManualBtn = document.getElementById("claimManualBtn");
+  const clearManualBtn = document.getElementById("clearManualBtn");
+  const letterInput = document.getElementById("letterInput");
+  const confirmMoveBtn = document.getElementById("confirmMoveBtn");
+  const clearSelectionBtn = document.getElementById("clearSelectionBtn");
+  const keyboardRack = document.getElementById("keyboardRack");
+
+  const turnCounterBadge = document.getElementById("turnCounterBadge");
+  const scoreboardList = document.getElementById("scoreboardList");
+  const claimedCountBadge = document.getElementById("claimedCountBadge");
+  const claimedWordsList = document.getElementById("claimedWordsList");
+  const movesCountBadge = document.getElementById("movesCountBadge");
+  const moveHistoryList = document.getElementById("moveHistoryList");
+  const rulesSummaryBox = document.getElementById("rulesSummaryBox");
+
+  // Modals & toast
+  const claimModal = document.getElementById("claimModal");
+  const claimSubtitle = document.getElementById("claimSubtitle");
+  const claimOptions = document.getElementById("claimOptions");
+  const skipClaimBtn = document.getElementById("skipClaimBtn");
+
+  const confirmModal = document.getElementById("confirmModal");
+  const confirmTitle = document.getElementById("confirmTitle");
+  const confirmBody = document.getElementById("confirmBody");
+  const confirmCancelBtn = document.getElementById("confirmCancelBtn");
+  const confirmOkBtn = document.getElementById("confirmOkBtn");
+
+  const finishedModal = document.getElementById("finishedModal");
+  const winnerBanner = document.getElementById("winnerBanner");
+  const finishedReason = document.getElementById("finishedReason");
+  const finalStandings = document.getElementById("finalStandings");
+  const finishedHomeBtn = document.getElementById("finishedHomeBtn");
+
+  const toastEl = document.getElementById("toast");
+
+  // App state
+  let currentView = "home";
+  let session = null; // { code, playerId, token, name }
+  let roomState = null;
+  let ws = null;
+  let wsReconnectTimer = null;
+  let manualLeave = false;
+
+  let selectedCell = null; // { row, col }
+  let interactionMode = "place"; // "place" | "select_word"
+  let manualSelection = []; // [{ row, col }] private to current active player until claimed
+  let manualValidation = null; // last server validation response for current manualSelection
+  let hoverCell = null; // { row, col }
+  let hoveredClaimCells = new Set(); // "r,c" strings highlighted from Claimed Words list
+  let lastAnimatedCell = null; // { row, col, until }
+  let zoom = 1.0;
+  let lastBoardSize = 0;
+  let confirmCallback = null;
+  let toastTimer = null;
+  let drawScheduled = false;
+  let currentLanUrl = "";
+  let currentLanIp = "";
+  let networkRefreshTimer = null;
+
+  function buildApiUrl(path) {
+    const cleanPath = path.startsWith("/") ? path : `/${path}`;
+    return `${window.location.origin}${cleanPath}`;
+  }
+
+  function buildWsUrl(path) {
+    const cleanPath = path.startsWith("/") ? path : `/${path}`;
+    const proto = window.location.protocol === "https:" ? "wss" : "ws";
+    return `${proto}://${window.location.host}${cleanPath}`;
+  }
+
+  // ---------- Helpers ----------
+  function colLabel(colIdx) {
+    let n = colIdx + 1;
+    let out = "";
+    while (n > 0) {
+      const rem = (n - 1) % 26;
+      out = String.fromCharCode(65 + rem) + out;
+      n = Math.floor((n - 1) / 26);
+    }
+    return out;
+  }
+
+  function coordLabel(row, col) {
+    return `${colLabel(col)}${row + 1}`;
+  }
+
+  function showToast(msg, isError = false) {
+    if (!msg) return;
+    toastEl.textContent = msg;
+    toastEl.classList.toggle("error", Boolean(isError));
+    toastEl.classList.remove("hidden");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.add("hidden"), 3400);
+  }
+
+  function setError(el, msg) {
+    if (!msg) {
+      el.classList.add("hidden");
+      el.textContent = "";
+    } else {
+      el.textContent = msg;
+      el.classList.remove("hidden");
+    }
+  }
+
+  function showView(name) {
+    currentView = name;
+    for (const [k, el] of Object.entries(views)) {
+      el.classList.toggle("hidden", k !== name);
+    }
+    if (name === "home") {
+      refreshNetworkAccess();
+    }
+    if (name === "game" && roomState) {
+      requestDraw();
+    }
+  }
+
+  function saveSession(s) {
+    session = s;
+    try {
+      localStorage.setItem(SESSION_KEY, JSON.stringify(s));
+    } catch (_) {}
+  }
+
+  function loadSession() {
+    try {
+      const raw = localStorage.getItem(SESSION_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.code && parsed.playerId && parsed.token && parsed.name) {
+        return parsed;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function clearSession() {
+    session = null;
+    roomState = null;
+    selectedCell = null;
+    hoveredClaimCells.clear();
+    lastBoardSize = 0;
+    try {
+      localStorage.removeItem(SESSION_KEY);
+    } catch (_) {}
+  }
+
+  function closeSocket() {
+    clearTimeout(wsReconnectTimer);
+    if (ws) {
+      try { ws.close(); } catch (_) {}
+      ws = null;
+    }
+  }
+
+  function escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function hexToRgba(hex, alpha) {
+    const clean = String(hex || "#38bdf8").replace("#", "");
+    const num = parseInt(clean.length === 3 ? clean.replace(/(.)/g, "$1$1") : clean, 16);
+    if (Number.isNaN(num)) return `rgba(56,189,248,${alpha})`;
+    const r = (num >> 16) & 255;
+    const g = (num >> 8) & 255;
+    const b = num & 255;
+    return `rgba(${r},${g},${b},${alpha})`;
+  }
+
+  // ---------- Config & Presets ----------
+  function initPresets(presets = PRESET_DEFAULT) {
+    presetButtons.innerHTML = "";
+    for (const sz of presets) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "preset-btn" + (Number(customSizeInput.value) === sz ? " active" : "");
+      btn.textContent = `${sz}×${sz}`;
+      btn.dataset.size = String(sz);
+      btn.addEventListener("click", () => {
+        customSizeInput.value = String(sz);
+        syncPresetHighlight();
+      });
+      presetButtons.appendChild(btn);
+    }
+  }
+
+  function syncPresetHighlight() {
+    const val = Number(customSizeInput.value);
+    for (const btn of presetButtons.querySelectorAll(".preset-btn")) {
+      btn.classList.toggle("active", Number(btn.dataset.size) === val);
+    }
+  }
+
+  customSizeInput.addEventListener("input", syncPresetHighlight);
+
+  // ---------- Build A-Z Rack ----------
+  function initKeyboardRack() {
+    keyboardRack.innerHTML = "";
+    for (let i = 0; i < 26; i++) {
+      const ch = String.fromCharCode(65 + i);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "key-tile";
+      btn.textContent = ch;
+      btn.dataset.letter = ch;
+      btn.addEventListener("click", () => {
+        letterInput.value = ch;
+        syncPlacementControls();
+      });
+      keyboardRack.appendChild(btn);
+    }
+  }
+
+  // ---------- Home / Navigation ----------
+  document.querySelectorAll("[data-nav]").forEach((btn) => {
+    btn.addEventListener("click", () => showView(btn.dataset.nav));
+  });
+
+  goCreateBtn.addEventListener("click", () => {
+    setError(createError, "");
+    showView("create");
+    createPlayerName.focus();
+  });
+
+  goJoinBtn.addEventListener("click", () => {
+    setError(joinError, "");
+    showView("join");
+    if (joinRoomCode.value) joinPlayerName.focus();
+    else joinRoomCode.focus();
+  });
+
+  clearSavedBtn.addEventListener("click", () => {
+    clearSession();
+    resumeBanner.classList.add("hidden");
+  });
+
+  resumeSessionBtn.addEventListener("click", async () => {
+    const saved = loadSession();
+    if (!saved) return;
+    await rejoinSavedSession(saved);
+  });
+
+  async function copyTextSafe(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    document.body.removeChild(ta);
+  }
+
+  async function refreshNetworkAccess(forceQrReload = false) {
+    try {
+      const res = await fetch(buildApiUrl("/api/network"), { cache: "no-store" });
+      if (!res.ok) throw new Error("Network endpoint unavailable");
+      const info = await res.json();
+
+      networkStatusBadge.textContent = "Online";
+      networkStatusBadge.classList.remove("offline");
+      networkStatusBadge.classList.add("online");
+
+      const isPublic = info.mode === "public";
+      if (networkCardNote) {
+        networkCardNote.textContent = isPublic
+          ? "Share this HTTPS link or scan the QR code to play with friends from anywhere!"
+          : "Open this link or scan the QR code from another phone, tablet, or laptop on the same local Wi-Fi.";
+      }
+      if (networkIpLabel) networkIpLabel.textContent = isPublic ? "Public Domain" : "PC IPv4 Address";
+      if (networkUrlLabel) networkUrlLabel.textContent = isPublic ? "Public HTTPS URL" : "Local Network URL";
+
+      const detectedIp = info.lan_ip || "";
+      const detectedUrl = info.lan_url || window.location.origin;
+
+      networkIpValue.textContent = detectedIp || "Unavailable (No Wi-Fi/LAN IP)";
+      networkLanUrl.textContent = info.lan_url || "Unavailable on LAN";
+      if (info.lan_url) {
+        networkLanUrl.href = info.lan_url;
+        networkLanUrl.style.pointerEvents = "";
+      } else {
+        networkLanUrl.removeAttribute("href");
+        networkLanUrl.style.pointerEvents = "none";
+      }
+
+      copyLanLinkBtn.disabled = !info.lan_url;
+      const ipChanged = detectedIp !== currentLanIp || detectedUrl !== currentLanUrl;
+      currentLanIp = detectedIp;
+      currentLanUrl = info.lan_url || "";
+
+      if (info.lan_url) {
+        if (ipChanged || forceQrReload || networkQrImg.classList.contains("hidden")) {
+          networkQrImg.dataset.targetUrl = info.lan_url;
+          networkQrImg.src = buildApiUrl(`/api/network/qr.svg?v=${encodeURIComponent(detectedIp)}&t=${Date.now()}`);
+        }
+        networkQrImg.classList.remove("hidden");
+        networkQrPlaceholder.classList.add("hidden");
+      } else {
+        networkQrImg.removeAttribute("src");
+        networkQrImg.dataset.targetUrl = "";
+        networkQrImg.classList.add("hidden");
+        networkQrPlaceholder.textContent = "Connect to Wi-Fi/LAN for QR";
+        networkQrPlaceholder.classList.remove("hidden");
+      }
+    } catch (_) {
+      currentLanIp = "";
+      currentLanUrl = "";
+      networkStatusBadge.textContent = "Offline";
+      networkStatusBadge.classList.remove("online");
+      networkStatusBadge.classList.add("offline");
+      networkIpValue.textContent = "-";
+      networkLanUrl.textContent = "Server offline";
+      networkLanUrl.removeAttribute("href");
+      copyLanLinkBtn.disabled = true;
+      networkQrImg.classList.add("hidden");
+      networkQrPlaceholder.textContent = "Server Offline";
+      networkQrPlaceholder.classList.remove("hidden");
+    }
+  }
+
+  copyLanLinkBtn.addEventListener("click", async () => {
+    if (!currentLanUrl) return;
+    try {
+      await copyTextSafe(currentLanUrl);
+      showToast(`Copied LAN URL: ${currentLanUrl}`);
+    } catch (_) {
+      showToast(`LAN URL: ${currentLanUrl}`);
+    }
+  });
+
+  refreshNetworkBtn.addEventListener("click", async () => {
+    await refreshNetworkAccess(true);
+    showToast("Refreshed local network info.");
+  });
+
+  async function rejoinSavedSession(saved) {
+    try {
+      const res = await fetch(buildApiUrl("/api/rooms/join"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: saved.code,
+          player_name: saved.name,
+          player_token: saved.token,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        clearSession();
+        resumeBanner.classList.add("hidden");
+        showToast(data.detail || "Previous room is no longer available.", true);
+        return;
+      }
+      saveSession({
+        code: data.code,
+        playerId: data.player_id,
+        token: data.player_token,
+        name: saved.name,
+      });
+      applyRoomSnapshot(data.room);
+      connectWebSocket();
+    } catch (_) {
+      showToast("Could not reconnect to saved room.", true);
+    }
+  }
+
+  // ---------- Create Room ----------
+  createForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    setError(createError, "");
+    const name = createPlayerName.value.trim();
+    const boardSize = Number(customSizeInput.value);
+    const minWordLength = Number(minWordLengthInput.value || 3);
+    if (!name || name.length < 2) {
+      setError(createError, "Please enter a player name (at least 2 characters).");
+      return;
+    }
+    if (!Number.isInteger(boardSize) || boardSize < 6 || boardSize > 100) {
+      setError(createError, "Board size must be an integer between 6 and 100.");
+      return;
+    }
+    try {
+      const res = await fetch(buildApiUrl("/api/rooms"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          player_name: name,
+          board_size: boardSize,
+          min_word_length: minWordLength,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(createError, data.detail || "Failed to create room.");
+        return;
+      }
+      saveSession({
+        code: data.code,
+        playerId: data.player_id,
+        token: data.player_token,
+        name,
+      });
+      applyRoomSnapshot(data.room);
+      connectWebSocket();
+    } catch (_) {
+      setError(createError, "Network error while creating room.");
+    }
+  });
+
+  // ---------- Join Room ----------
+  joinRoomCode.addEventListener("input", () => {
+    joinRoomCode.value = joinRoomCode.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  });
+
+  joinForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    setError(joinError, "");
+    const code = joinRoomCode.value.trim().toUpperCase();
+    const name = joinPlayerName.value.trim();
+    if (!code) {
+      setError(joinError, "Please enter a valid room invitation code.");
+      return;
+    }
+    if (!name || name.length < 2) {
+      setError(joinError, "Please enter your player name (at least 2 characters).");
+      return;
+    }
+    const existing = loadSession();
+    const tokenHint = existing && existing.code === code && existing.name.toLowerCase() === name.toLowerCase()
+      ? existing.token
+      : null;
+    try {
+      const res = await fetch(buildApiUrl("/api/rooms/join"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code,
+          player_name: name,
+          player_token: tokenHint,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(joinError, data.detail || "Unable to join room.");
+        return;
+      }
+      saveSession({
+        code: data.code,
+        playerId: data.player_id,
+        token: data.player_token,
+        name,
+      });
+      applyRoomSnapshot(data.room);
+      connectWebSocket();
+      showToast(data.reconnected ? `Reconnected to ${data.code}!` : `Joined room ${data.code}!`);
+    } catch (_) {
+      setError(joinError, "Network error while joining room.");
+    }
+  });
+
+  // ---------- WebSocket Sync ----------
+  function connectWebSocket() {
+    if (!session) return;
+    closeSocket();
+    manualLeave = false;
+    const url = buildWsUrl(`/ws/${encodeURIComponent(session.code)}?player_id=${encodeURIComponent(session.playerId)}&token=${encodeURIComponent(session.token)}`);
+    wsStatusPill.textContent = "Connecting...";
+    ws = new WebSocket(url);
+
+    ws.onopen = () => {
+      wsStatusPill.textContent = "Live Sync";
+      wsStatusPill.style.borderColor = "rgba(52, 211, 153, 0.55)";
+    };
+
+    ws.onmessage = (msg) => {
+      try {
+        const data = JSON.parse(msg.data);
+        if (data.type === "room_state" && data.room) {
+          handleEventFeedback(data.event);
+          applyRoomSnapshot(data.room);
+        } else if (data.type === "manual_validation") {
+          handleManualValidationResult(data);
+        } else if (data.type === "error") {
+          showToast(data.message || "Action rejected by server.", true);
+        } else if (data.type === "kicked") {
+          manualLeave = true;
+          closeSocket();
+          clearSession();
+          showView("home");
+          showToast(data.message || "Removed by host.", true);
+        }
+      } catch (_) {}
+    };
+
+    ws.onclose = (ev) => {
+      wsStatusPill.textContent = "Reconnecting...";
+      wsStatusPill.style.borderColor = "rgba(251, 191, 36, 0.55)";
+      if (!manualLeave && session && ev.code !== 4001 && ev.code !== 4002 && ev.code !== 4003) {
+        clearTimeout(wsReconnectTimer);
+        wsReconnectTimer = setTimeout(connectWebSocket, 1200);
+      }
+    };
+  }
+
+  function sendWs(payload) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      showToast("Reconnecting to game server... please try in a moment.", true);
+      return false;
+    }
+    ws.send(JSON.stringify(payload));
+    return true;
+  }
+
+  function handleEventFeedback(ev) {
+    if (!ev) return;
+    if (ev.kind === "letter_placed" && ev.move) {
+      lastAnimatedCell = { row: ev.move.row, col: ev.move.col, until: performance.now() + 550 };
+      if (selectedCell && selectedCell.row === ev.move.row && selectedCell.col === ev.move.col) {
+        selectedCell = null;
+      }
+    } else if (ev.kind === "word_claimed" && ev.message) {
+      manualSelection = [];
+      manualValidation = null;
+      interactionMode = "place";
+      showToast(ev.message, false);
+    } else if (ev.kind === "game_started") {
+      manualSelection = [];
+      manualValidation = null;
+      interactionMode = "place";
+      showToast("Match started!", false);
+    } else if (ev.kind === "game_reset") {
+      selectedCell = null;
+      manualSelection = [];
+      manualValidation = null;
+      interactionMode = "place";
+      hoveredClaimCells.clear();
+      showToast("Board reset by host.");
+    }
+  }
+
+  // ---------- Render Lobby / Game / Finished ----------
+  function applyRoomSnapshot(room) {
+    roomState = room;
+    if (room.status === "lobby") {
+      finishedModal.classList.add("hidden");
+      claimModal.classList.add("hidden");
+      showView("lobby");
+      renderLobby(room);
+    } else {
+      showView("game");
+      renderGame(room);
+    }
+  }
+
+  function renderLobby(room) {
+    const isHost = session && room.host_id === session.playerId;
+    const hostPlayer = room.players.find((p) => p.player_id === room.host_id);
+    lobbyCode.textContent = room.code;
+    lobbyMeta.textContent = `Board: ${room.board_size}×${room.board_size} • Min Word: ${room.rules?.min_word_length || 3} letters • Host: ${hostPlayer ? hostPlayer.name : "-"}`;
+    lobbyPlayerCount.textContent = String(room.players.length);
+
+    if (room.players.length < 2) {
+      lobbyWaitingText.textContent = "Waiting for more players to join using your room code...";
+    } else {
+      const online = room.players.filter((p) => p.connected).length;
+      lobbyWaitingText.textContent = `${online}/${room.players.length} players connected • Ready to play!`;
+    }
+
+    lobbyPlayers.innerHTML = "";
+    for (const p of room.players) {
+      const row = document.createElement("div");
+      row.className = "player-row";
+      const left = document.createElement("div");
+      left.className = "player-ident";
+
+      const swatch = document.createElement("span");
+      swatch.className = "swatch";
+      swatch.style.background = p.color;
+      left.appendChild(swatch);
+
+      const dot = document.createElement("span");
+      dot.className = "status-dot" + (p.connected ? " online" : "");
+      dot.title = p.connected ? "Connected" : "Disconnected";
+      left.appendChild(dot);
+
+      const nm = document.createElement("strong");
+      nm.textContent = p.name;
+      left.appendChild(nm);
+
+      if (p.is_host) {
+        const tag = document.createElement("span");
+        tag.className = "tag tag-host";
+        tag.textContent = "HOST";
+        left.appendChild(tag);
+      }
+      if (session && p.player_id === session.playerId) {
+        const tag = document.createElement("span");
+        tag.className = "tag tag-you";
+        tag.textContent = "YOU";
+        left.appendChild(tag);
+      }
+
+      const right = document.createElement("div");
+      right.style.display = "flex";
+      right.style.alignItems = "center";
+      right.style.gap = "8px";
+
+      const statusTxt = document.createElement("span");
+      statusTxt.style.fontSize = "12px";
+      statusTxt.style.color = p.connected ? "#6ee7b7" : "#94a3b8";
+      statusTxt.textContent = p.connected ? "Connected" : "Connecting...";
+      right.appendChild(statusTxt);
+
+      if (isHost && !p.is_host) {
+        const kickBtn = document.createElement("button");
+        kickBtn.type = "button";
+        kickBtn.className = "btn btn-danger btn-sm";
+        kickBtn.textContent = "Remove";
+        kickBtn.addEventListener("click", () => {
+          sendWs({ action: "kick_player", target_player_id: p.player_id });
+        });
+        right.appendChild(kickBtn);
+      }
+
+      row.appendChild(left);
+      row.appendChild(right);
+      lobbyPlayers.appendChild(row);
+    }
+
+    startGameBtn.classList.toggle("hidden", !isHost);
+    lobbyHint.textContent = isHost
+      ? "Share the invitation code above, then click Start Game whenever you're ready."
+      : "Waiting for the host to start the game...";
+  }
+
+  copyCodeBtn.addEventListener("click", async () => {
+    if (!roomState) return;
+    try {
+      await copyTextSafe(roomState.code);
+      showToast(`Copied room code ${roomState.code}!`);
+    } catch (_) {
+      showToast(`Room code: ${roomState.code}`);
+    }
+  });
+
+  shareInviteBtn.addEventListener("click", async () => {
+    if (!roomState) return;
+    const baseShare = currentLanUrl && currentLanIp && window.location.hostname !== currentLanIp
+      ? currentLanUrl
+      : window.location.origin;
+    const url = `${baseShare}/?room=${encodeURIComponent(roomState.code)}`;
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: `Join my Scribble room (${roomState.code})`,
+          text: `Let's play Scribble! Room code: ${roomState.code}`,
+          url,
+        });
+        return;
+      } catch (_) {}
+    }
+    try {
+      await copyTextSafe(url);
+      showToast(`Invite link copied! (${url})`);
+    } catch (_) {
+      showToast(`Share link: ${url}`);
+    }
+  });
+
+  startGameBtn.addEventListener("click", () => {
+    sendWs({ action: "start_game" });
+  });
+
+  function doLeaveRoom() {
+    manualLeave = true;
+    closeSocket();
+    clearSession();
+    finishedModal.classList.add("hidden");
+    claimModal.classList.add("hidden");
+    showView("home");
+    resumeBanner.classList.add("hidden");
+  }
+
+  leaveLobbyBtn.addEventListener("click", doLeaveRoom);
+  leaveGameBtn.addEventListener("click", doLeaveRoom);
+  finishedHomeBtn.addEventListener("click", doLeaveRoom);
+
+  gameCodeBadge.addEventListener("click", async () => {
+    if (!roomState) return;
+    try {
+      await copyTextSafe(roomState.code);
+      showToast(`Copied room code ${roomState.code}!`);
+    } catch (_) {}
+  });
+
+  // ---------- Render Active Game ----------
+  function renderGame(room) {
+    const g = room.game;
+    const isHost = session && room.host_id === session.playerId;
+    const curId = g.current_turn_player_id;
+    const isMyTurn = Boolean(session && room.status === "playing" && curId === session.playerId);
+    const curPlayer = room.players.find((p) => p.player_id === curId);
+    const pending = g.pending_claim;
+
+    gameCodeBadge.textContent = `Room: ${room.code}`;
+    gameBoardSpec.textContent = `${g.board_size}×${g.board_size}`;
+    turnCounterBadge.textContent = `Turn #${g.turn_number}`;
+
+    if (room.status === "finished") {
+      turnBanner.textContent = "Match Finished";
+      turnBanner.classList.remove("mine");
+    } else if (pending) {
+      const claimer = pending.player_id === session?.playerId;
+      turnBanner.textContent = claimer ? "YOUR TURN — Claim a word!" : `${pending.player_name} is choosing a word...`;
+      turnBanner.classList.toggle("mine", claimer);
+    } else if (isMyTurn) {
+      turnBanner.textContent = "YOUR TURN — Place a letter";
+      turnBanner.classList.add("mine");
+    } else {
+      turnBanner.textContent = curPlayer ? `${curPlayer.name}'s Turn` : "Waiting...";
+      turnBanner.classList.remove("mine");
+    }
+
+    pendingBanner.classList.toggle("hidden", !pending);
+
+    // Host actions
+    resetGameBtn.classList.toggle("hidden", !isHost);
+    endGameBtn.classList.toggle("hidden", !isHost || room.status === "finished");
+    const showPass = Boolean(isHost && room.status === "playing" && curPlayer && !curPlayer.connected);
+    passTurnBtn.classList.toggle("hidden", !showPass);
+
+    // Auto-fit zoom on board size initialization or reset
+    if (lastBoardSize !== g.board_size) {
+      lastBoardSize = g.board_size;
+      fitZoomToViewport();
+    }
+
+    // Scoreboard
+    scoreboardList.innerHTML = "";
+    const sortedPlayers = [...room.players].sort((a, b) => b.score - a.score);
+    for (const p of sortedPlayers) {
+      const row = document.createElement("div");
+      row.className = "score-row" + (p.player_id === curId && room.status === "playing" ? " active-turn" : "");
+
+      const left = document.createElement("div");
+      left.className = "player-ident";
+      const sw = document.createElement("span");
+      sw.className = "swatch";
+      sw.style.background = p.color;
+      left.appendChild(sw);
+
+      const dot = document.createElement("span");
+      dot.className = "status-dot" + (p.connected ? " online" : "");
+      left.appendChild(dot);
+
+      const nm = document.createElement("span");
+      nm.style.fontWeight = "700";
+      nm.textContent = p.name + (session && p.player_id === session.playerId ? " (You)" : "");
+      left.appendChild(nm);
+
+      if (p.is_host) {
+        const tag = document.createElement("span");
+        tag.className = "tag tag-host";
+        tag.textContent = "HOST";
+        left.appendChild(tag);
+      }
+
+      const right = document.createElement("div");
+      right.className = "score-val";
+      right.textContent = String(p.score);
+
+      row.appendChild(left);
+      row.appendChild(right);
+      scoreboardList.appendChild(row);
+    }
+
+    // Claimed words history
+    const claimed = g.claimed_words || [];
+    claimedCountBadge.textContent = String(claimed.length);
+    if (claimed.length === 0) {
+      claimedWordsList.innerHTML = `<div style="font-size:12.5px;color:#64748b;">No words claimed yet.</div>`;
+    } else {
+      claimedWordsList.innerHTML = "";
+      for (const cw of [...claimed].reverse()) {
+        const row = document.createElement("div");
+        row.className = "claimed-item";
+        row.innerHTML = `
+          <span>
+            <strong style="color:${escapeHtml(cw.player_color)}">${escapeHtml(cw.word)}</strong>
+            <span style="color:#94a3b8;font-size:11px;"> • ${escapeHtml(cw.player_name)} • ${escapeHtml(cw.direction_label)} (${escapeHtml(cw.coord_range)})</span>
+          </span>
+          <strong style="color:#34d399;font-family:var(--font-mono);">+${cw.score}</strong>
+        `;
+        row.addEventListener("mouseenter", () => {
+          hoveredClaimCells = new Set((cw.cells || []).map(([r, c]) => `${r},${c}`));
+          requestDraw();
+        });
+        row.addEventListener("mouseleave", () => {
+          hoveredClaimCells.clear();
+          requestDraw();
+        });
+        claimedWordsList.appendChild(row);
+      }
+    }
+
+    // Move history
+    const moves = g.move_history || [];
+    movesCountBadge.textContent = String(g.moves_count || moves.length);
+    if (moves.length === 0) {
+      moveHistoryList.innerHTML = `<div style="font-size:12.5px;color:#64748b;">No moves played yet.</div>`;
+    } else {
+      moveHistoryList.innerHTML = "";
+      for (const mv of [...moves].reverse()) {
+        const row = document.createElement("div");
+        row.className = "move-item";
+        const claimTxt = mv.claimed_word ? ` → <strong>${escapeHtml(mv.claimed_word)}</strong> (+${mv.points})` : "";
+        row.innerHTML = `
+          <span>#${mv.move_number} <strong style="color:${escapeHtml(mv.player_color)}">${escapeHtml(mv.player_name)}</strong> placed <strong>${escapeHtml(mv.letter)}</strong> at ${escapeHtml(mv.coord)}${claimTxt}</span>
+        `;
+        moveHistoryList.appendChild(row);
+      }
+    }
+
+    // Rules box
+    const rules = g.rules || {};
+    rulesSummaryBox.innerHTML = `
+      • Min length: <strong>${rules.min_word_length || 3}</strong> letters (configurable)<br/>
+      • Directions: <strong>Left→Right</strong>, <strong>Bottom→Top</strong> (no diagonals)<br/>
+      • Claims: <strong>Max ${rules.max_claims_per_turn || 1}</strong> newly completed word/turn<br/>
+      • Placement: <strong>${escapeHtml(rules.placement_restriction || "anywhere")}</strong><br/>
+      • Dictionary: Standard English (${dictBadge.textContent})
+    `;
+
+    // Claim modal
+    if (room.status === "playing" && pending && session && pending.player_id === session.playerId) {
+      renderClaimModal(pending);
+    } else {
+      claimModal.classList.add("hidden");
+    }
+
+    // End game modal
+    if (room.status === "finished") {
+      renderFinishedModal(room);
+    } else {
+      finishedModal.classList.add("hidden");
+    }
+
+    syncPlacementControls();
+    requestDraw();
+  }
+
+  function renderClaimModal(pending) {
+    claimOptions.innerHTML = "";
+    claimSubtitle.textContent = `Placing ${pending.placed.letter} at ${pending.placed.coord} completed ${pending.candidates.length} eligible word${pending.candidates.length > 1 ? "s" : ""}. Choose ONE to claim:`;
+    for (const cand of pending.candidates) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "claim-option";
+      btn.dataset.instanceId = cand.instance_id;
+      btn.innerHTML = `
+        <div>
+          <div style="font-size:17px;font-weight:900;letter-spacing:0.06em;">${escapeHtml(cand.word)}</div>
+          <div style="font-size:11.5px;color:#94a3b8;">${escapeHtml(cand.direction_label)} • ${escapeHtml(cand.coord_range)} • ${cand.length} letters</div>
+        </div>
+        <span style="font-family:var(--font-mono);font-size:15px;font-weight:800;color:#34d399;">+${cand.score} pts</span>
+      `;
+      btn.addEventListener("mouseenter", () => {
+        hoveredClaimCells = new Set((cand.cells || []).map(([r, c]) => `${r},${c}`));
+        requestDraw();
+      });
+      btn.addEventListener("mouseleave", () => {
+        hoveredClaimCells.clear();
+        requestDraw();
+      });
+      btn.addEventListener("click", () => {
+        hoveredClaimCells.clear();
+        sendWs({ action: "claim_word", instance_id: cand.instance_id });
+      });
+      claimOptions.appendChild(btn);
+    }
+    claimModal.classList.remove("hidden");
+  }
+
+  skipClaimBtn.addEventListener("click", () => {
+    hoveredClaimCells.clear();
+    sendWs({ action: "skip_claim" });
+  });
+
+  function renderFinishedModal(room) {
+    const sorted = [...room.players].sort((a, b) => b.score - a.score);
+    const winners = (room.game.winner_ids || []).map((id) => room.players.find((p) => p.player_id === id)).filter(Boolean);
+    if (winners.length === 1) {
+      winnerBanner.textContent = `${winners[0].name} Wins! (${winners[0].score} pts)`;
+    } else if (winners.length > 1) {
+      winnerBanner.textContent = `Tie Game: ${winners.map((w) => w.name).join(" & ")} (${winners[0].score} pts)`;
+    } else {
+      winnerBanner.textContent = "Match Ended (0 pts)";
+    }
+    const reason = room.game.ended_reason;
+    finishedReason.textContent = reason === "board_full"
+      ? "The board is completely filled."
+      : (reason === "host_ended" ? "Ended by the host." : "Match complete.");
+    finalStandings.innerHTML = "";
+    sorted.forEach((p, idx) => {
+      const row = document.createElement("div");
+      row.className = "player-row";
+      row.innerHTML = `
+        <div class="player-ident">
+          <strong style="color:#94a3b8;">#${idx + 1}</strong>
+          <span class="swatch" style="background:${escapeHtml(p.color)}"></span>
+          <strong>${escapeHtml(p.name)}</strong>
+        </div>
+        <div class="score-val">${p.score} pts</div>
+      `;
+      finalStandings.appendChild(row);
+    });
+    finishedModal.classList.remove("hidden");
+  }
+
+  // ---------- Host Confirmation Modals ----------
+  function askConfirm(title, body, onConfirm) {
+    confirmTitle.textContent = title;
+    confirmBody.textContent = body;
+    confirmCallback = onConfirm;
+    confirmModal.classList.remove("hidden");
+  }
+
+  confirmCancelBtn.addEventListener("click", () => {
+    confirmModal.classList.add("hidden");
+    confirmCallback = null;
+  });
+
+  confirmOkBtn.addEventListener("click", () => {
+    confirmModal.classList.add("hidden");
+    const cb = confirmCallback;
+    confirmCallback = null;
+    if (cb) cb();
+  });
+
+  resetGameBtn.addEventListener("click", () => {
+    askConfirm("Reset Game Board?", "This clears all placed letters, scores, and move history for everyone in the room.", () => {
+      sendWs({ action: "reset_game" });
+    });
+  });
+
+  endGameBtn.addEventListener("click", () => {
+    askConfirm("End Match Now?", "This finishes the game for all players and shows final standings.", () => {
+      sendWs({ action: "end_game" });
+    });
+  });
+
+  passTurnBtn.addEventListener("click", () => {
+    sendWs({ action: "pass_turn" });
+  });
+
+  // ---------- Placement Controls ----------
+  function canPlaceRightNow() {
+    if (!roomState || !session || roomState.status !== "playing") return false;
+    const g = roomState.game;
+    return !g.pending_claim && g.current_turn_player_id === session.playerId;
+  }
+
+  function setInteractionMode(mode) {
+    interactionMode = mode === "select_word" ? "select_word" : "place";
+    if (interactionMode === "place") {
+      manualSelection = [];
+      manualValidation = null;
+    } else {
+      selectedCell = null;
+      letterInput.value = "";
+    }
+    syncPlacementControls();
+    requestDraw();
+  }
+
+  modePlaceBtn.addEventListener("click", () => setInteractionMode("place"));
+  modeSelectWordBtn.addEventListener("click", () => {
+    if (!canPlaceRightNow()) {
+      showToast("You can select words only during your turn.", true);
+      return;
+    }
+    setInteractionMode("select_word");
+  });
+
+  function toggleManualCell(row, col) {
+    const idx = manualSelection.findIndex((p) => p.row === row && p.col === col);
+    if (idx >= 0) {
+      manualSelection.splice(idx, 1);
+    } else {
+      manualSelection.push({ row, col });
+    }
+    manualValidation = null;
+    syncPlacementControls();
+    requestDraw();
+  }
+
+  function handleManualValidationResult(data) {
+    manualValidation = data;
+    syncPlacementControls();
+    requestDraw();
+  }
+
+  validateManualBtn.addEventListener("click", () => {
+    if (!canPlaceRightNow() || manualSelection.length === 0) return;
+    sendWs({
+      action: "validate_manual_word",
+      cells: manualSelection.map((p) => [p.row, p.col]),
+    });
+  });
+
+  claimManualBtn.addEventListener("click", () => {
+    if (!canPlaceRightNow() || !manualValidation || !manualValidation.ok) return;
+    sendWs({
+      action: "claim_manual_word",
+      cells: manualSelection.map((p) => [p.row, p.col]),
+    });
+  });
+
+  clearManualBtn.addEventListener("click", () => {
+    manualSelection = [];
+    manualValidation = null;
+    syncPlacementControls();
+    requestDraw();
+  });
+
+  function syncPlacementControls() {
+    const canAct = canPlaceRightNow();
+    if (!canAct && interactionMode === "select_word") {
+      interactionMode = "place";
+      manualSelection = [];
+      manualValidation = null;
+    }
+
+    modePlaceBtn.classList.toggle("active", interactionMode === "place");
+    modeSelectWordBtn.classList.toggle("active", interactionMode === "select_word");
+    modeSelectWordBtn.disabled = !canAct;
+    placeLetterControls.classList.toggle("hidden", interactionMode !== "place");
+    manualSelectControls.classList.toggle("hidden", interactionMode !== "select_word");
+
+    const letter = letterInput.value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 1);
+    letterInput.value = letter;
+
+    if (interactionMode === "select_word") {
+      selectedCellBadge.textContent = `Word Cells: ${manualSelection.length}`;
+      const previewLetters = manualSelection
+        .map((p) => {
+          const ch = roomState?.game?.board?.[p.row]?.[p.col] || ".";
+          return ch === "." ? "□" : ch;
+        })
+        .join(" ");
+      const coordList = manualSelection.map((p) => coordLabel(p.row, p.col)).join(", ");
+      manualPreviewText.textContent = manualSelection.length
+        ? `Selected (${manualSelection.length}): ${previewLetters}  [${coordList}]`
+        : "Click occupied letters on the board to select a word (click again to deselect).";
+
+      validateManualBtn.disabled = !(canAct && manualSelection.length > 0);
+
+      if (manualValidation) {
+        manualFeedback.classList.remove("hidden", "valid", "invalid");
+        if (manualValidation.ok) {
+          manualFeedback.classList.add("valid");
+          manualFeedback.textContent = `${manualValidation.word} — ${manualValidation.length} letters (+${manualValidation.score} pts) • ${manualValidation.direction_label} (${manualValidation.coord_range})`;
+          claimManualBtn.classList.remove("hidden");
+          claimManualBtn.disabled = !canAct;
+        } else {
+          manualFeedback.classList.add("invalid");
+          manualFeedback.textContent = manualValidation.message || "Invalid word selection.";
+          claimManualBtn.classList.add("hidden");
+          claimManualBtn.disabled = true;
+        }
+      } else {
+        manualFeedback.classList.add("hidden");
+        manualFeedback.textContent = "";
+        claimManualBtn.classList.add("hidden");
+        claimManualBtn.disabled = true;
+      }
+      return;
+    }
+
+    if (selectedCell) {
+      selectedCellBadge.textContent = `Selected: ${coordLabel(selectedCell.row, selectedCell.col)}`;
+    } else {
+      selectedCellBadge.textContent = "Selected: None";
+    }
+
+    if (!roomState) return;
+    if (!canAct) {
+      placementInstruction.textContent = roomState.game.pending_claim
+        ? "Waiting for pending word claim choice..."
+        : "Watch the board — controls unlock on your turn.";
+    } else if (!selectedCell) {
+      placementInstruction.textContent = "Click any empty cell on the board, then pick or type A–Z (or switch to Select Word).";
+    } else if (!letter) {
+      placementInstruction.textContent = `Selected ${coordLabel(selectedCell.row, selectedCell.col)} — pick or type A–Z.`;
+    } else {
+      placementInstruction.textContent = `Confirm placing '${letter}' at ${coordLabel(selectedCell.row, selectedCell.col)}.`;
+    }
+
+    confirmMoveBtn.disabled = !(canAct && selectedCell && letter.length === 1);
+    letterInput.disabled = !canAct;
+    for (const btn of keyboardRack.querySelectorAll(".key-tile")) {
+      btn.disabled = !canAct;
+      btn.classList.toggle("active", Boolean(letter && btn.dataset.letter === letter));
+    }
+  }
+
+  letterInput.addEventListener("input", syncPlacementControls);
+  clearSelectionBtn.addEventListener("click", () => {
+    selectedCell = null;
+    letterInput.value = "";
+    syncPlacementControls();
+    requestDraw();
+  });
+
+  function submitPlacement() {
+    if (!canPlaceRightNow() || !selectedCell) return;
+    const letter = letterInput.value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 1);
+    if (!letter) {
+      showToast("Pick or type an alphabet A–Z first.", true);
+      return;
+    }
+    const moveId = `mv-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const ok = sendWs({
+      action: "place_letter",
+      row: selectedCell.row,
+      col: selectedCell.col,
+      letter,
+      client_move_id: moveId,
+    });
+    if (ok) {
+      letterInput.value = "";
+      syncPlacementControls();
+    }
+  }
+
+  confirmMoveBtn.addEventListener("click", submitPlacement);
+
+  // Physical keyboard support inside game view
+  window.addEventListener("keydown", (e) => {
+    if (currentView !== "game" || !roomState || roomState.status !== "playing") return;
+    if (!confirmModal.classList.contains("hidden") || !claimModal.classList.contains("hidden")) return;
+    const tag = document.activeElement?.tagName;
+    if (tag === "INPUT" && document.activeElement !== letterInput) return;
+
+    if (e.key === "Escape") {
+      selectedCell = null;
+      letterInput.value = "";
+      syncPlacementControls();
+      requestDraw();
+      return;
+    }
+    if (e.key === "Enter" && canPlaceRightNow() && selectedCell && letterInput.value) {
+      e.preventDefault();
+      submitPlacement();
+      return;
+    }
+    if (/^[a-zA-Z]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (canPlaceRightNow() && document.activeElement !== letterInput) {
+        letterInput.value = e.key.toUpperCase();
+        syncPlacementControls();
+      }
+      return;
+    }
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) {
+      const sz = roomState.game.board_size;
+      if (!selectedCell) {
+        selectedCell = { row: 0, col: 0 };
+      } else {
+        let { row, col } = selectedCell;
+        if (e.key === "ArrowUp") row = Math.max(0, row - 1);
+        if (e.key === "ArrowDown") row = Math.min(sz - 1, row + 1);
+        if (e.key === "ArrowLeft") col = Math.max(0, col - 1);
+        if (e.key === "ArrowRight") col = Math.min(sz - 1, col + 1);
+        selectedCell = { row, col };
+      }
+      e.preventDefault();
+      syncPlacementControls();
+      requestDraw();
+    }
+  });
+
+  // ---------- High-DPI Canvas Board Renderer (6x6 .. 100x100 at 60fps) ----------
+  function getLayoutMetrics() {
+    const size = roomState?.game?.board_size || 10;
+    let baseCell = 42;
+    if (size > 12 && size <= 20) baseCell = 36;
+    else if (size > 20 && size <= 40) baseCell = 28;
+    else if (size > 40) baseCell = 24;
+    const cellPx = Math.max(12, Math.round(baseCell * zoom));
+    const headerW = Math.max(30, Math.round(34 * Math.min(1.2, Math.max(0.75, zoom))));
+    const headerH = Math.max(24, Math.round(28 * Math.min(1.2, Math.max(0.75, zoom))));
+    return { size, cellPx, headerW, headerH };
+  }
+
+  function fitZoomToViewport() {
+    const size = roomState?.game?.board_size || 10;
+    const vw = Math.max(300, boardViewport.clientWidth - 44);
+    const vh = Math.max(300, boardViewport.clientHeight - 40);
+    let baseCell = 42;
+    if (size > 12 && size <= 20) baseCell = 36;
+    else if (size > 20 && size <= 40) baseCell = 28;
+    else if (size > 40) baseCell = 24;
+    if (size <= 25) {
+      const target = Math.min(vw / size, vh / size);
+      zoom = Math.max(0.45, Math.min(1.6, Number((target / baseCell).toFixed(2))));
+    } else {
+      zoom = 1.0;
+    }
+    zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+    requestDraw();
+  }
+
+  zoomOutBtn.addEventListener("click", () => {
+    zoom = Math.max(0.4, Number((zoom - 0.15).toFixed(2)));
+    zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+    requestDraw();
+  });
+
+  zoomInBtn.addEventListener("click", () => {
+    zoom = Math.min(2.4, Number((zoom + 0.15).toFixed(2)));
+    zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+    requestDraw();
+  });
+
+  zoomFitBtn.addEventListener("click", fitZoomToViewport);
+
+  boardViewport.addEventListener("wheel", (e) => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      zoom = Math.max(0.4, Math.min(2.4, Number((zoom + (e.deltaY < 0 ? 0.1 : -0.1)).toFixed(2))));
+      zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+      requestDraw();
+    }
+  }, { passive: false });
+
+  function canvasCellAt(clientX, clientY) {
+    const rect = boardCanvas.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    const { size, cellPx, headerW, headerH } = getLayoutMetrics();
+    const col = Math.floor((x - headerW) / cellPx);
+    const row = Math.floor((y - headerH) / cellPx);
+    if (row < 0 || row >= size || col < 0 || col >= size) return null;
+    return { row, col };
+  }
+
+  boardCanvas.addEventListener("mousemove", (e) => {
+    const cell = canvasCellAt(e.clientX, e.clientY);
+    if (
+      (cell && (!hoverCell || hoverCell.row !== cell.row || hoverCell.col !== cell.col)) ||
+      (!cell && hoverCell)
+    ) {
+      hoverCell = cell;
+      requestDraw();
+    }
+  });
+
+  boardCanvas.addEventListener("mouseleave", () => {
+    if (hoverCell) {
+      hoverCell = null;
+      requestDraw();
+    }
+  });
+
+  boardCanvas.addEventListener("click", (e) => {
+    if (!roomState || roomState.status !== "playing") return;
+    const cell = canvasCellAt(e.clientX, e.clientY);
+    if (!cell) return;
+    if (interactionMode === "select_word") {
+      if (!canPlaceRightNow()) {
+        showToast("Only the active player can select a word on their turn.", true);
+        return;
+      }
+      toggleManualCell(cell.row, cell.col);
+      return;
+    }
+    const ch = roomState.game.board[cell.row]?.[cell.col] || ".";
+    if (ch !== ".") {
+      showToast(`Cell ${coordLabel(cell.row, cell.col)} already contains '${ch}'.`, true);
+      return;
+    }
+    selectedCell = cell;
+    syncPlacementControls();
+    requestDraw();
+    if (canPlaceRightNow()) {
+      letterInput.focus();
+    }
+  });
+
+  function requestDraw() {
+    if (drawScheduled) return;
+    drawScheduled = true;
+    requestAnimationFrame(() => {
+      drawScheduled = false;
+      drawBoard();
+    });
+  }
+
+  function drawBoard() {
+    if (!roomState || !roomState.game) return;
+    const g = roomState.game;
+    const { size, cellPx, headerW, headerH } = getLayoutMetrics();
+    const totalW = headerW + size * cellPx + 2;
+    const totalH = headerH + size * cellPx + 2;
+    const dpr = window.devicePixelRatio || 1;
+
+    if (boardCanvas.width !== Math.round(totalW * dpr) || boardCanvas.height !== Math.round(totalH * dpr)) {
+      boardCanvas.width = Math.round(totalW * dpr);
+      boardCanvas.height = Math.round(totalH * dpr);
+      boardCanvas.style.width = `${totalW}px`;
+      boardCanvas.style.height = `${totalH}px`;
+    }
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, totalW, totalH);
+
+    // Build fast lookup sets for claimed cells and pending-candidate cells
+    const claimedCells = new Set();
+    for (const cw of g.claimed_words || []) {
+      for (const [rr, cc] of cw.cells || []) {
+        claimedCells.add(`${rr},${cc}`);
+      }
+    }
+    const pendingCells = new Set();
+    if (g.pending_claim && Array.isArray(g.pending_claim.candidates)) {
+      for (const cand of g.pending_claim.candidates) {
+        for (const [rr, cc] of cand.cells || []) {
+          pendingCells.add(`${rr},${cc}`);
+        }
+      }
+    }
+    const manualSet = new Set(manualSelection.map((p) => `${p.row},${p.col}`));
+
+    // Header backgrounds
+    ctx.fillStyle = "#0e1326";
+    ctx.fillRect(0, 0, totalW, headerH);
+    ctx.fillRect(0, 0, headerW, totalH);
+
+    ctx.font = `700 ${Math.max(9, Math.min(12, Math.floor(cellPx * 0.34)))}px JetBrains Mono, Consolas, monospace`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#94a3b8";
+
+    for (let c = 0; c < size; c++) {
+      ctx.fillText(colLabel(c), headerW + c * cellPx + cellPx / 2, headerH / 2);
+    }
+    for (let r = 0; r < size; r++) {
+      ctx.fillText(String(r + 1), headerW / 2, headerH + r * cellPx + cellPx / 2);
+    }
+
+    const players = roomState.players || [];
+    const myIdx = session ? (g.players_index?.[session.playerId] ?? -1) : -1;
+    const now = performance.now();
+    const animating = lastAnimatedCell && now < lastAnimatedCell.until;
+
+    const letterFontPx = Math.max(9, Math.floor(cellPx * 0.52));
+    ctx.font = `800 ${letterFontPx}px Inter, Segoe UI, sans-serif`;
+
+    for (let r = 0; r < size; r++) {
+      const rowStr = g.board[r] || "";
+      const ownerRow = g.owners[r] || [];
+      const y = headerH + r * cellPx;
+
+      for (let c = 0; c < size; c++) {
+        const x = headerW + c * cellPx;
+        const ch = rowStr[c] || ".";
+        const ownerIdx = ownerRow[c] ?? -1;
+        const key = `${r},${c}`;
+        const isEmpty = ch === ".";
+        const isMine = !isEmpty && ownerIdx === myIdx;
+        const ownerColor = (!isEmpty && players[ownerIdx]?.color) || "#a78bfa";
+        const isClaimed = claimedCells.has(key);
+        const isHoveredClaim = hoveredClaimCells.has(key);
+        const isPendingCand = pendingCells.has(key);
+        const isManualSel = manualSet.has(key);
+        const isSelected = selectedCell && selectedCell.row === r && selectedCell.col === c;
+        const isHovered = hoverCell && hoverCell.row === r && hoverCell.col === c;
+
+        // Cell background
+        if (isEmpty) {
+          ctx.fillStyle = isManualSel
+            ? "rgba(251, 191, 36, 0.22)"
+            : (isSelected
+              ? "rgba(56, 189, 248, 0.22)"
+              : (isHovered ? "rgba(129, 140, 248, 0.14)" : "#121629"));
+        } else {
+          ctx.fillStyle = isMine ? hexToRgba("#38bdf8", 0.22) : hexToRgba(ownerColor, 0.16);
+        }
+        ctx.fillRect(x + 1, y + 1, cellPx - 2, cellPx - 2);
+
+        // Claimed word tint overlay
+        if (isClaimed) {
+          ctx.fillStyle = isHoveredClaim ? "rgba(167, 139, 250, 0.36)" : "rgba(167, 139, 250, 0.12)";
+          ctx.fillRect(x + 1, y + 1, cellPx - 2, cellPx - 2);
+        }
+
+        // Pending newly completed words glow
+        if (isPendingCand) {
+          ctx.fillStyle = isHoveredClaim ? "rgba(251, 191, 36, 0.32)" : "rgba(251, 191, 36, 0.15)";
+          ctx.fillRect(x + 1, y + 1, cellPx - 2, cellPx - 2);
+        }
+
+        // Manual word selection highlight (visible ONLY to selecting player)
+        if (isManualSel) {
+          ctx.fillStyle = manualValidation?.ok ? "rgba(52, 211, 153, 0.30)" : "rgba(251, 191, 36, 0.26)";
+          ctx.fillRect(x + 1, y + 1, cellPx - 2, cellPx - 2);
+        }
+
+        // Cell border
+        if (isManualSel) {
+          ctx.strokeStyle = manualValidation?.ok ? "#34d399" : "#fbbf24";
+          ctx.lineWidth = 2.4;
+        } else if (isSelected) {
+          ctx.strokeStyle = "#38bdf8";
+          ctx.lineWidth = 2;
+        } else if (isHoveredClaim || isPendingCand) {
+          ctx.strokeStyle = isPendingCand ? "#fbbf24" : "#c4b5fd";
+          ctx.lineWidth = 1.6;
+        } else if (!isEmpty) {
+          ctx.strokeStyle = isMine ? "#38bdf8" : ownerColor;
+          ctx.lineWidth = 1.25;
+        } else {
+          ctx.strokeStyle = "rgba(148, 163, 184, 0.13)";
+          ctx.lineWidth = 1;
+        }
+        ctx.strokeRect(x + 1, y + 1, cellPx - 2, cellPx - 2);
+
+        // Placed letter text + subtle owner dot
+        if (!isEmpty) {
+          ctx.fillStyle = "#f8fafc";
+          ctx.fillText(ch, x + cellPx / 2, y + cellPx / 2 + 0.5);
+
+          if (cellPx >= 18) {
+            ctx.fillStyle = isMine ? "#38bdf8" : ownerColor;
+            ctx.beginPath();
+            ctx.arc(x + cellPx - 4.5, y + 4.5, Math.max(1.8, cellPx * 0.065), 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          if (animating && lastAnimatedCell.row === r && lastAnimatedCell.col === c) {
+            const prog = (lastAnimatedCell.until - now) / 550;
+            ctx.strokeStyle = `rgba(56, 189, 248, ${Math.min(1, prog)})`;
+            ctx.lineWidth = 2.5;
+            ctx.strokeRect(x + 2, y + 2, cellPx - 4, cellPx - 4);
+          }
+        }
+      }
+    }
+
+    if (animating) {
+      requestDraw();
+    }
+  }
+
+  // Expose safe testing/inspection helpers for automated multi-session verification
+  window.__scribble = {
+    getRoomState: () => roomState,
+    getSession: () => session,
+    selectCoord: (row, col) => {
+      selectedCell = { row, col };
+      syncPlacementControls();
+      requestDraw();
+    },
+    getCanvasCellClientPoint: (row, col) => {
+      const rect = boardCanvas.getBoundingClientRect();
+      const { cellPx, headerW, headerH } = getLayoutMetrics();
+      return {
+        x: rect.left + headerW + col * cellPx + cellPx / 2,
+        y: rect.top + headerH + row * cellPx + cellPx / 2,
+      };
+    },
+  };
+
+  // ---------- Boot ----------
+  async function boot() {
+    initPresets(PRESET_DEFAULT);
+    initKeyboardRack();
+
+    try {
+      const res = await fetch(buildApiUrl("/api/config"));
+      const cfg = await res.json();
+      if (cfg.presets) initPresets(cfg.presets);
+      if (cfg.dictionary_size) {
+        dictBadge.textContent = `${cfg.dictionary_size.toLocaleString()} English Words`;
+      }
+    } catch (_) {
+      dictBadge.textContent = "English Dictionary Ready";
+    }
+
+    clearInterval(networkRefreshTimer);
+    networkRefreshTimer = setInterval(() => {
+      if (currentView === "home") {
+        refreshNetworkAccess();
+      }
+    }, 10000);
+    window.addEventListener("focus", () => {
+      if (currentView === "home") {
+        refreshNetworkAccess();
+      }
+    });
+
+    const params = new URLSearchParams(location.search);
+    const inviteParam = (params.get("room") || "").trim().toUpperCase();
+    const saved = loadSession();
+
+    if (inviteParam) {
+      if (saved && saved.code === inviteParam) {
+        await rejoinSavedSession(saved);
+        return;
+      }
+      joinRoomCode.value = inviteParam;
+      showView("join");
+      joinPlayerName.focus();
+      return;
+    }
+
+    if (saved) {
+      resumeBannerText.textContent = `Room ${saved.code} as ${saved.name}`;
+      resumeBanner.classList.remove("hidden");
+    }
+    showView("home");
+  }
+
+  boot();
+})();

@@ -1,0 +1,676 @@
+"""Pure, server-authoritative game engine for Scribble (transport & UI agnostic).
+
+Rules implemented:
+- Square grid from 6x6 to 100x100 (default 10x10).
+- Columns A, B, C, ..., Z, AA, AB...; rows 1, 2, 3...
+- One uppercase letter A-Z per empty cell; occupied cells cannot be overwritten.
+- Contiguous valid word detection strictly in two directions covering the newly placed cell:
+  * Horizontal: Left -> Right (col increasing)
+  * Vertical: Bottom -> Top (row decreasing)
+  * No diagonals.
+- Multiple overlapping/simultaneous words detected on placement; player chooses at most ONE word
+  to claim on that turn (1 point per letter), or skips claiming. No retroactive claims later.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import re
+from typing import Any
+
+from config import (
+    DEFAULT_BOARD_SIZE,
+    GameRulesConfig,
+    MAX_BOARD_SIZE,
+    MIN_BOARD_SIZE,
+)
+from dictionary import WordDictionary
+
+_SINGLE_LETTER_RE = re.compile(r"^[A-Z]$")
+
+PLAYER_COLORS = [
+    "#38bdf8",  # Sky cyan
+    "#a78bfa",  # Electric violet
+    "#34d399",  # Emerald
+    "#fbbf24",  # Amber gold
+    "#fb7185",  # Coral rose
+    "#60a5fa",  # Cobalt blue
+    "#f472b6",  # Neon pink
+    "#2dd4bf",  # Teal
+]
+
+
+def _utc_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
+def col_label(col_idx: int) -> str:
+    """Convert 0-based column index to Excel-style column label (0->A, 25->Z, 26->AA)."""
+    n = int(col_idx) + 1
+    parts: list[str] = []
+    while n > 0:
+        n, rem = divmod(n - 1, 26)
+        parts.append(chr(65 + rem))
+    return "".join(reversed(parts))
+
+
+def coord_label(row: int, col: int) -> str:
+    return f"{col_label(col)}{int(row) + 1}"
+
+
+def validate_board_size(size: Any) -> int:
+    try:
+        val = int(size)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Board size must be an integer between 6 and 100.") from exc
+    if val < MIN_BOARD_SIZE or val > MAX_BOARD_SIZE:
+        raise ValueError(f"Board size must be between {MIN_BOARD_SIZE} and {MAX_BOARD_SIZE}.")
+    return val
+
+
+def normalize_letter(letter: Any) -> str:
+    val = str(letter or "").strip().upper()
+    if not _SINGLE_LETTER_RE.match(val):
+        raise ValueError("Letter must be a single English alphabet character (A-Z).")
+    return val
+
+
+def create_game_state(
+    size: int = DEFAULT_BOARD_SIZE,
+    players: list[dict[str, Any]] | None = None,
+    rules: GameRulesConfig | None = None,
+) -> dict[str, Any]:
+    """Initialize fresh authoritative game state."""
+    bsize = validate_board_size(size)
+    rcfg = rules or GameRulesConfig()
+    player_list = players or []
+    turn_order = [p["player_id"] for p in player_list]
+    for p in player_list:
+        p["score"] = 0
+        p["claimed_count"] = 0
+        p["letters_placed"] = 0
+
+    return {
+        "board_size": bsize,
+        "board": ["." * bsize for _ in range(bsize)],
+        "owners": [[-1] * bsize for _ in range(bsize)],
+        "players_index": {p["player_id"]: idx for idx, p in enumerate(player_list)},
+        "turn_order": turn_order,
+        "turn_index": 0,
+        "current_turn_player_id": turn_order[0] if turn_order else "",
+        "turn_number": 1,
+        "moves_count": 0,
+        "filled_cells": 0,
+        "pending_claim": None,
+        "claimed_signatures": [],
+        "claimed_cell_sequences": [],
+        "claimed_turn_numbers": [],
+        "claimed_words": [],
+        "move_history": [],
+        "processed_client_move_ids": [],
+        "rules": rcfg.to_dict(),
+        "winner_ids": [],
+        "ended_reason": "",
+    }
+
+
+def _find_contiguous_horizontal_span(board: list[str], row: int, col: int) -> tuple[int, int]:
+    row_str = board[row]
+    size = len(row_str)
+    left = col
+    while left > 0 and row_str[left - 1] != ".":
+        left -= 1
+    right = col
+    while right + 1 < size and row_str[right + 1] != ".":
+        right += 1
+    return left, right
+
+
+def _find_contiguous_vertical_span(board: list[str], row: int, col: int) -> tuple[int, int]:
+    size = len(board)
+    top = row
+    while top > 0 and board[top - 1][col] != ".":
+        top -= 1
+    bottom = row
+    while bottom + 1 < size and board[bottom + 1][col] != ".":
+        bottom += 1
+    return top, bottom
+
+
+def find_newly_completed_words(
+    board: list[str],
+    row: int,
+    col: int,
+    dictionary: WordDictionary,
+    claimed_signatures: set[str] | list[str],
+    min_word_length: int = 3,
+    max_word_length: int = 24,
+) -> list[dict[str, Any]]:
+    """Detect all valid contiguous word fragments newly completed by placing a letter at (row, col).
+
+    Only checks Horizontal (left -> right) and Vertical (bottom -> top) fragments that actually
+    include (row, col), preventing retroactive claiming of previously completed words.
+    """
+    claimed = set(claimed_signatures)
+    candidates: list[dict[str, Any]] = []
+    seen_sigs: set[str] = set()
+
+    # 1. Horizontal: Left -> Right (col increasing)
+    c_left, c_right = _find_contiguous_horizontal_span(board, row, col)
+    row_str = board[row]
+    for start_c in range(c_left, col + 1):
+        min_end = max(col, start_c + min_word_length - 1)
+        max_end = min(c_right, start_c + max_word_length - 1)
+        for end_c in range(min_end, max_end + 1):
+            word = row_str[start_c : end_c + 1]
+            if not dictionary.is_valid_word(word, min_length=min_word_length):
+                continue
+            sig = f"H:{row}:{start_c}:{end_c}:{word}"
+            if sig in claimed or sig in seen_sigs:
+                continue
+            seen_sigs.add(sig)
+            candidates.append(
+                {
+                    "instance_id": sig,
+                    "word": word,
+                    "score": len(word),
+                    "length": len(word),
+                    "direction": "H",
+                    "direction_label": "Left → Right",
+                    "coord_range": f"{coord_label(row, start_c)} → {coord_label(row, end_c)}",
+                    "cells": [[row, c] for c in range(start_c, end_c + 1)],
+                }
+            )
+
+    # 2. Vertical: Bottom -> Top (row decreasing)
+    r_top, r_bottom = _find_contiguous_vertical_span(board, row, col)
+    for start_r in range(row, r_bottom + 1):
+        min_top = max(r_top, start_r - max_word_length + 1)
+        max_top = min(row, start_r - min_word_length + 1)
+        for end_r in range(max_top, min_top - 1, -1):
+            word = "".join(board[rr][col] for rr in range(start_r, end_r - 1, -1))
+            if not dictionary.is_valid_word(word, min_length=min_word_length):
+                continue
+            sig = f"V:{col}:{start_r}:{end_r}:{word}"
+            if sig in claimed or sig in seen_sigs:
+                continue
+            seen_sigs.add(sig)
+            candidates.append(
+                {
+                    "instance_id": sig,
+                    "word": word,
+                    "score": len(word),
+                    "length": len(word),
+                    "direction": "V",
+                    "direction_label": "Bottom → Top",
+                    "coord_range": f"{coord_label(start_r, col)} → {coord_label(end_r, col)}",
+                    "cells": [[rr, col] for rr in range(start_r, end_r - 1, -1)],
+                }
+            )
+
+    candidates.sort(key=lambda item: (-item["score"], item["word"], item["direction"]))
+    return candidates
+
+
+def _compute_winners(players: list[dict[str, Any]]) -> list[str]:
+    if not players:
+        return []
+    top = max(int(p.get("score", 0)) for p in players)
+    if top <= 0:
+        return []
+    return [p["player_id"] for p in players if int(p.get("score", 0)) == top]
+
+
+def advance_turn(room: dict[str, Any]) -> None:
+    """Advance turn to the next active connected player (or next in order if others are away)."""
+    game = room["game"]
+    order = [p["player_id"] for p in room["players"] if not p.get("kicked")]
+    game["turn_order"] = order
+    if not order:
+        game["current_turn_player_id"] = ""
+        return
+
+    cur_id = game.get("current_turn_player_id", "")
+    cur_idx = order.index(cur_id) if cur_id in order else -1
+    connected_set = {p["player_id"] for p in room["players"] if p.get("connected")}
+
+    next_id = order[(cur_idx + 1) % len(order)]
+    if len(order) > 1 and connected_set:
+        for step in range(1, len(order) + 1):
+            cand = order[(cur_idx + step) % len(order)]
+            if cand in connected_set:
+                next_id = cand
+                break
+
+    game["turn_index"] = order.index(next_id)
+    game["current_turn_player_id"] = next_id
+    game["turn_number"] = int(game.get("turn_number", 1)) + 1
+
+
+def _check_and_apply_game_end(room: dict[str, Any]) -> bool:
+    game = room["game"]
+    bsize = int(game["board_size"])
+    max_moves = (game.get("rules") or {}).get("max_moves")
+    board_full = int(game.get("filled_cells", 0)) >= bsize * bsize
+    moves_cap = max_moves is not None and int(game.get("moves_count", 0)) >= int(max_moves)
+    if board_full or moves_cap:
+        room["status"] = "finished"
+        game["ended_reason"] = "board_full" if board_full else "max_moves_reached"
+        game["winner_ids"] = _compute_winners(room["players"])
+        game["current_turn_player_id"] = ""
+        return True
+    return False
+
+
+def place_letter(
+    room: dict[str, Any],
+    player_id: str,
+    row: int,
+    col: int,
+    letter: str,
+    dictionary: WordDictionary,
+    client_move_id: str | None = None,
+) -> tuple[bool, str, dict[str, Any]]:
+    """Server-authoritative letter placement & newly completed word detection."""
+    if room.get("status") != "playing":
+        return False, "Game is not currently active.", {}
+
+    game = room["game"]
+    if game.get("pending_claim") is not None:
+        return False, "A word claim choice is still pending for the current placement.", {}
+
+    if game.get("current_turn_player_id") != player_id:
+        return False, "It is not your turn.", {}
+
+    if client_move_id:
+        recent_ids = game.setdefault("processed_client_move_ids", [])
+        if client_move_id in recent_ids:
+            return False, "Duplicate move submission ignored.", {"duplicate": True}
+
+    bsize = int(game["board_size"])
+    try:
+        r = int(row)
+        c = int(col)
+    except (TypeError, ValueError):
+        return False, "Invalid coordinates.", {}
+
+    if not (0 <= r < bsize and 0 <= c < bsize):
+        return False, f"Coordinates ({r}, {c}) are outside the {bsize}x{bsize} board.", {}
+
+    try:
+        ch = normalize_letter(letter)
+    except ValueError as exc:
+        return False, str(exc), {}
+
+    row_str = game["board"][r]
+    if row_str[c] != ".":
+        return False, f"Cell {coord_label(r, c)} already contains '{row_str[c]}' and cannot be overwritten.", {}
+
+    placement_rule = str((game.get("rules") or {}).get("placement_restriction", "anywhere"))
+    if placement_rule == "adjacent_if_nonempty" and int(game.get("filled_cells", 0)) > 0:
+        has_adj = False
+        for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            nr, nc = r + dr, c + dc
+            if 0 <= nr < bsize and 0 <= nc < bsize and game["board"][nr][nc] != ".":
+                has_adj = True
+                break
+        if not has_adj:
+            return False, "Placement rule requires touching an existing letter.", {}
+
+    player = next((p for p in room["players"] if p["player_id"] == player_id), None)
+    if player is None:
+        return False, "Player not registered in this room.", {}
+
+    p_idx = game["players_index"].get(player_id)
+    if p_idx is None:
+        p_idx = len(game["players_index"])
+        game["players_index"][player_id] = p_idx
+
+    # Apply move atomically
+    game["board"][r] = row_str[:c] + ch + row_str[c + 1 :]
+    game["owners"][r][c] = p_idx
+    game["filled_cells"] = int(game.get("filled_cells", 0)) + 1
+    game["moves_count"] = int(game.get("moves_count", 0)) + 1
+    player["letters_placed"] = int(player.get("letters_placed", 0)) + 1
+    if client_move_id:
+        recent_ids = game.setdefault("processed_client_move_ids", [])
+        recent_ids.append(client_move_id)
+        if len(recent_ids) > 200:
+            del recent_ids[: len(recent_ids) - 200]
+
+    move_rec = {
+        "move_number": game["moves_count"],
+        "turn_number": game["turn_number"],
+        "player_id": player_id,
+        "player_name": player["name"],
+        "player_color": player["color"],
+        "row": r,
+        "col": c,
+        "coord": coord_label(r, c),
+        "letter": ch,
+        "claimed_word": None,
+        "points": 0,
+        "timestamp": _utc_iso(),
+    }
+    game["move_history"].append(move_rec)
+
+    rules = game.get("rules") or {}
+    min_len = int(rules.get("min_word_length", 3))
+    max_len = int(rules.get("max_word_length", 24))
+    candidates = find_newly_completed_words(
+        board=game["board"],
+        row=r,
+        col=c,
+        dictionary=dictionary,
+        claimed_signatures=game["claimed_signatures"],
+        min_word_length=min_len,
+        max_word_length=max_len,
+    )
+
+    if candidates:
+        game["pending_claim"] = {
+            "player_id": player_id,
+            "player_name": player["name"],
+            "move_number": move_rec["move_number"],
+            "placed": {"row": r, "col": c, "coord": coord_label(r, c), "letter": ch},
+            "candidates": candidates,
+        }
+        return True, f"Placed {ch} at {coord_label(r, c)}. Choose a word to claim.", {
+            "move": move_rec,
+            "pending_claim": game["pending_claim"],
+        }
+
+    ended = _check_and_apply_game_end(room)
+    if not ended:
+        advance_turn(room)
+    return True, f"Placed {ch} at {coord_label(r, c)}.", {
+        "move": move_rec,
+        "pending_claim": None,
+        "ended": ended,
+    }
+
+
+def claim_word(
+    room: dict[str, Any],
+    player_id: str,
+    instance_id: str | None = None,
+) -> tuple[bool, str, dict[str, Any]]:
+    """Claim one eligible newly completed word (or skip claiming) and advance the turn."""
+    if room.get("status") != "playing":
+        return False, "Game is not active.", {}
+
+    game = room["game"]
+    pending = game.get("pending_claim")
+    if not pending:
+        return False, "No completed words are pending a claim right now.", {}
+
+    if pending.get("player_id") != player_id:
+        return False, "Only the player who just placed the letter can claim a word.", {}
+
+    player = next((p for p in room["players"] if p["player_id"] == player_id), None)
+    if player is None:
+        return False, "Player not found.", {}
+
+    if not instance_id or instance_id == "__SKIP__":
+        game["pending_claim"] = None
+        ended = _check_and_apply_game_end(room)
+        if not ended:
+            advance_turn(room)
+        return True, "Skipped word claim for this turn.", {"claimed": None, "ended": ended}
+
+    chosen = next((c for c in pending.get("candidates", []) if c["instance_id"] == instance_id), None)
+    if chosen is None:
+        return False, "Selected word is not an eligible newly completed word for this turn.", {}
+
+    if instance_id in game["claimed_signatures"]:
+        return False, "That word instance has already been claimed.", {}
+
+    # Server computes score strictly from word length
+    turn_num = int(game.get("turn_number", 1))
+    claimed_turns = game.setdefault("claimed_turn_numbers", [])
+    if turn_num in claimed_turns:
+        return False, "Only one word may be claimed per turn.", {}
+    claimed_turns.append(turn_num)
+
+    points = len(chosen["word"]) * int((game.get("rules") or {}).get("points_per_letter", 1))
+    game["claimed_signatures"].append(instance_id)
+    sig_parts = instance_id.split(":", 4)
+    if len(sig_parts) >= 4:
+        cell_seq_key = ":".join(sig_parts[:4])
+        seqs = game.setdefault("claimed_cell_sequences", [])
+        if cell_seq_key not in seqs:
+            seqs.append(cell_seq_key)
+    player["score"] = int(player.get("score", 0)) + points
+    player["claimed_count"] = int(player.get("claimed_count", 0)) + 1
+
+    claim_rec = {
+        "claim_number": len(game["claimed_words"]) + 1,
+        "instance_id": instance_id,
+        "word": chosen["word"],
+        "score": points,
+        "direction": chosen["direction"],
+        "direction_label": chosen["direction_label"],
+        "coord_range": chosen["coord_range"],
+        "cells": chosen["cells"],
+        "player_id": player_id,
+        "player_name": player["name"],
+        "player_color": player["color"],
+        "turn_number": turn_num,
+        "claimed_at": _utc_iso(),
+    }
+    game["claimed_words"].append(claim_rec)
+
+    if game["move_history"]:
+        game["move_history"][-1]["claimed_word"] = chosen["word"]
+        game["move_history"][-1]["points"] = points
+
+    game["pending_claim"] = None
+    ended = _check_and_apply_game_end(room)
+    if not ended:
+        advance_turn(room)
+    return True, f"{player['name']} claimed {chosen['word']} (+{points} pts)!", {
+        "claimed": claim_rec,
+        "ended": ended,
+    }
+
+
+def validate_manual_selection(
+    room: dict[str, Any],
+    player_id: str,
+    cells: Any,
+    dictionary: WordDictionary,
+) -> tuple[bool, str, dict[str, Any]]:
+    """Server-authoritative validation for manually selected board cells.
+
+    Normalizes reverse selection order to Left->Right (horizontal) or Bottom->Top (vertical)
+    and checks occupancy, straight consecutive line, min length, dictionary, and duplicates.
+    """
+    if room.get("status") != "playing":
+        return False, "Game is not currently active.", {"reason": "not_playing"}
+
+    game = room["game"]
+    if game.get("pending_claim") is not None:
+        return False, "Resolve the pending word claim first.", {"reason": "pending_claim"}
+
+    if game.get("current_turn_player_id") != player_id:
+        return False, "It is not your turn.", {"reason": "not_your_turn"}
+
+    turn_num = int(game.get("turn_number", 1))
+    if turn_num in game.get("claimed_turn_numbers", []):
+        return False, "You have already claimed a word this turn.", {"reason": "already_claimed_turn"}
+
+    if not isinstance(cells, list) or not cells:
+        return False, "Select cells on the board to validate a word.", {"reason": "empty_selection"}
+
+    bsize = int(game["board_size"])
+    board = game["board"]
+    rules = game.get("rules") or {}
+    min_len = int(rules.get("min_word_length", 3))
+    max_len = int(rules.get("max_word_length", 24))
+
+    unique_coords: list[tuple[int, int]] = []
+    seen_coords: set[tuple[int, int]] = set()
+    for pair in cells:
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            return False, "Invalid cell coordinates.", {"reason": "invalid_coords"}
+        try:
+            r = int(pair[0])
+            c = int(pair[1])
+        except (TypeError, ValueError):
+            return False, "Invalid cell coordinates.", {"reason": "invalid_coords"}
+        if not (0 <= r < bsize and 0 <= c < bsize):
+            return False, f"Selected cell is outside the {bsize}x{bsize} board.", {"reason": "out_of_bounds"}
+        if (r, c) not in seen_coords:
+            seen_coords.add((r, c))
+            unique_coords.append((r, c))
+
+    # 1. Every selected cell must be occupied
+    for r, c in unique_coords:
+        if board[r][c] == ".":
+            return False, "A selected cell is empty.", {"reason": "empty_cell"}
+
+    # 2. Straight horizontal or vertical line (diagonal forbidden)
+    distinct_rows = {r for r, _ in unique_coords}
+    distinct_cols = {c for _, c in unique_coords}
+    is_horizontal = len(distinct_rows) == 1
+    is_vertical = len(distinct_cols) == 1
+
+    if not (is_horizontal or is_vertical):
+        return False, "Letters must be in a straight horizontal or vertical line.", {"reason": "not_straight_line"}
+
+    # Single-cell special case vs multi-cell consecutive check
+    if len(unique_coords) < min_len:
+        return False, f"Word must be at least {min_len} letters long.", {"reason": "too_short"}
+    if len(unique_coords) > max_len:
+        return False, f"Word cannot exceed {max_len} letters.", {"reason": "too_long"}
+
+    if is_horizontal:
+        fixed_row = unique_coords[0][0]
+        cols_sorted = sorted(c for _, c in unique_coords)
+        if cols_sorted[-1] - cols_sorted[0] + 1 != len(cols_sorted):
+            return False, "Selected cells are not consecutive.", {"reason": "not_consecutive"}
+        normalized_cells = [[fixed_row, c] for c in cols_sorted]
+        word = "".join(board[fixed_row][c] for c in cols_sorted)
+        direction = "H"
+        direction_label = "Left → Right"
+        coord_range = f"{coord_label(fixed_row, cols_sorted[0])} → {coord_label(fixed_row, cols_sorted[-1])}"
+        cell_seq_key = f"H:{fixed_row}:{cols_sorted[0]}:{cols_sorted[-1]}"
+    else:
+        fixed_col = unique_coords[0][1]
+        rows_asc = sorted(r for r, _ in unique_coords)
+        if rows_asc[-1] - rows_asc[0] + 1 != len(rows_asc):
+            return False, "Selected cells are not consecutive.", {"reason": "not_consecutive"}
+        # Vertical reads strictly Bottom -> Top (row index descending)
+        rows_desc = list(reversed(rows_asc))
+        normalized_cells = [[r, fixed_col] for r in rows_desc]
+        word = "".join(board[r][fixed_col] for r in rows_desc)
+        direction = "V"
+        direction_label = "Bottom → Top"
+        coord_range = f"{coord_label(rows_desc[0], fixed_col)} → {coord_label(rows_desc[-1], fixed_col)}"
+        cell_seq_key = f"V:{fixed_col}:{rows_desc[0]}:{rows_desc[-1]}"
+
+    sig = f"{cell_seq_key}:{word}"
+
+    # 3. Dictionary validation
+    if not dictionary.is_valid_word(word, min_length=min_len):
+        return False, "Not a valid dictionary word.", {
+            "reason": "invalid_dictionary_word",
+            "word": word,
+            "cells": normalized_cells,
+        }
+
+    # 4. Exact cell sequence / word duplicate check
+    if sig in game.get("claimed_signatures", []) or cell_seq_key in game.get("claimed_cell_sequences", []):
+        return False, "This word has already been claimed.", {
+            "reason": "already_claimed",
+            "word": word,
+            "instance_id": sig,
+            "cells": normalized_cells,
+        }
+
+    points = len(word) * int(rules.get("points_per_letter", 1))
+    return True, f"{word} is a valid {len(word)}-letter word (+{points} pts).", {
+        "ok": True,
+        "instance_id": sig,
+        "cell_seq_key": cell_seq_key,
+        "word": word,
+        "length": len(word),
+        "score": points,
+        "direction": direction,
+        "direction_label": direction_label,
+        "coord_range": coord_range,
+        "cells": normalized_cells,
+    }
+
+
+def claim_manual_word(
+    room: dict[str, Any],
+    player_id: str,
+    cells: Any,
+    dictionary: WordDictionary,
+) -> tuple[bool, str, dict[str, Any]]:
+    """Re-validate manually selected cells server-side, award points, record claim, and advance turn."""
+    ok, msg, res = validate_manual_selection(room, player_id, cells, dictionary)
+    if not ok:
+        return False, msg, res
+
+    game = room["game"]
+    player = next((p for p in room["players"] if p["player_id"] == player_id), None)
+    if player is None:
+        return False, "Player not found.", {}
+
+    turn_num = int(game.get("turn_number", 1))
+    game.setdefault("claimed_turn_numbers", []).append(turn_num)
+    game["claimed_signatures"].append(res["instance_id"])
+    seqs = game.setdefault("claimed_cell_sequences", [])
+    if res["cell_seq_key"] not in seqs:
+        seqs.append(res["cell_seq_key"])
+
+    points = int(res["score"])
+    player["score"] = int(player.get("score", 0)) + points
+    player["claimed_count"] = int(player.get("claimed_count", 0)) + 1
+
+    claim_rec = {
+        "claim_number": len(game["claimed_words"]) + 1,
+        "instance_id": res["instance_id"],
+        "word": res["word"],
+        "score": points,
+        "direction": res["direction"],
+        "direction_label": res["direction_label"],
+        "coord_range": res["coord_range"],
+        "cells": res["cells"],
+        "player_id": player_id,
+        "player_name": player["name"],
+        "player_color": player["color"],
+        "turn_number": turn_num,
+        "manual": True,
+        "claimed_at": _utc_iso(),
+    }
+    game["claimed_words"].append(claim_rec)
+
+    game["moves_count"] = int(game.get("moves_count", 0)) + 1
+    first_r, first_c = res["cells"][0]
+    move_rec = {
+        "move_number": game["moves_count"],
+        "turn_number": turn_num,
+        "player_id": player_id,
+        "player_name": player["name"],
+        "player_color": player["color"],
+        "row": first_r,
+        "col": first_c,
+        "coord": res["coord_range"],
+        "letter": "*",
+        "claimed_word": res["word"],
+        "points": points,
+        "manual_claim": True,
+        "timestamp": _utc_iso(),
+    }
+    game["move_history"].append(move_rec)
+
+    ended = _check_and_apply_game_end(room)
+    if not ended:
+        advance_turn(room)
+    return True, f"{player['name']} manually claimed {res['word']} (+{points} pts)!", {
+        "claimed": claim_rec,
+        "ended": ended,
+    }
