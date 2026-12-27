@@ -109,6 +109,11 @@ class _OfflineWordNet:
 _WORDNET_SINGLETON = _OfflineWordNet()
 
 
+def warm_wordnet() -> bool:
+    """Warm the offline WordNet & Names corpora safely (safe for background startup)."""
+    return _WORDNET_SINGLETON.ensure_loaded()
+
+
 class WordDictionary:
     """Fast O(1) in-memory uppercase English dictionary with offline WordNet filtering & definitions."""
 
@@ -117,13 +122,16 @@ class WordDictionary:
         words: set[str] | None = None,
         source_name: str = "unknown",
         enable_wordnet: bool = True,
+        eager_wordnet: bool = True,
     ) -> None:
         self._words: set[str] = words if words is not None else set()
         self.source_name = source_name
-        self._enable_wordnet = enable_wordnet and _WORDNET_SINGLETON.ensure_loaded()
+        self._enable_wordnet = bool(enable_wordnet)
+        if self._enable_wordnet and eager_wordnet:
+            self._enable_wordnet = _WORDNET_SINGLETON.ensure_loaded()
 
     @classmethod
-    def load_from_file(cls, path: Path = DICTIONARY_PATH) -> "WordDictionary":
+    def load_from_file(cls, path: Path = DICTIONARY_PATH, eager_wordnet: bool = True) -> "WordDictionary":
         words: set[str] = set()
         if path.exists():
             with path.open("r", encoding="utf-8", errors="ignore") as fh:
@@ -131,7 +139,7 @@ class WordDictionary:
                     w = line.strip().upper()
                     if len(w) >= 2 and _ALPHA_RE.match(w):
                         words.add(w)
-        return cls(words=words, source_name=str(path.name), enable_wordnet=True)
+        return cls(words=words, source_name=str(path.name), enable_wordnet=True, eager_wordnet=eager_wordnet)
 
     def __len__(self) -> int:
         return len(self._words)
@@ -151,7 +159,7 @@ class WordDictionary:
             return False
         if w_up in _CURATED_EXCLUDED_NAMES:
             return True
-        if not self._enable_wordnet or _WORDNET_SINGLETON._wn is None:
+        if not self._enable_wordnet or not _WORDNET_SINGLETON.ensure_loaded() or _WORDNET_SINGLETON._wn is None:
             return False
 
         wn = _WORDNET_SINGLETON._wn
@@ -232,7 +240,7 @@ class WordDictionary:
     def lookup_info(self, word: str) -> dict[str, str]:
         """Look up offline WordNet part of speech and concise definition."""
         clean = (word or "").strip().upper()
-        if not clean or not self._enable_wordnet or _WORDNET_SINGLETON._wn is None:
+        if not clean or not self._enable_wordnet or not _WORDNET_SINGLETON.ensure_loaded() or _WORDNET_SINGLETON._wn is None:
             return {"part_of_speech": "", "definition": "Definition unavailable"}
 
         wn = _WORDNET_SINGLETON._wn

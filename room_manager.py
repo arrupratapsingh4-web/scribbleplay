@@ -93,9 +93,7 @@ class RoomManager:
         self._lock = threading.RLock()
         self._rooms: dict[str, dict[str, Any]] = {}
         self._last_prune_at: datetime | None = None
-        self._init_db()
-        self._load_all_rooms()
-        self.prune_expired_rooms(force=True)
+        self._bootstrap_db()
 
     @property
     def backend_name(self) -> str:
@@ -121,7 +119,11 @@ class RoomManager:
         assert last_err is not None
         raise last_err
 
-    def _init_db(self) -> None:
+    def _bootstrap_db(self) -> None:
+        """Create schema, load existing rooms, and prune expired rooms in one DB round-trip."""
+        now = datetime.now(timezone.utc)
+        cutoff = now - timedelta(days=max(1, ROOM_RETENTION_DAYS))
+
         def _op(conn) -> None:
             conn.execute(
                 """
@@ -134,24 +136,31 @@ class RoomManager:
                 """
             )
             conn.commit()
-
-        self._run_db(_op)
-
-    def _load_all_rooms(self) -> None:
-        def _fetch(conn):
-            return conn.execute("SELECT code, state_json FROM rooms").fetchall()
-
-        rows = self._run_db(_fetch)
-        with self._lock:
+            rows = conn.execute("SELECT code, state_json FROM rooms").fetchall()
+            loaded: dict[str, dict[str, Any]] = {}
+            expired_codes: list[str] = []
             for code, raw in rows:
                 try:
                     room = json.loads(raw)
-                    # Reset transient live-connection flags on process boot; reconnecting clients mark connected=True
                     for p in room.get("players", []):
                         p["connected"] = False
-                    self._rooms[str(code)] = room
+                    ts = _parse_utc_iso(room.get("updated_at")) or _parse_utc_iso(room.get("created_at"))
+                    if ts is not None and ts < cutoff:
+                        expired_codes.append(str(code))
+                    else:
+                        loaded[str(code)] = room
                 except Exception:
                     continue
+            if expired_codes:
+                placeholder = "%s" if self._use_postgres else "?"
+                placeholders = ", ".join(placeholder for _ in expired_codes)
+                conn.execute(f"DELETE FROM rooms WHERE code IN ({placeholders})", tuple(expired_codes))
+                conn.commit()
+            with self._lock:
+                self._rooms = loaded
+                self._last_prune_at = now
+
+        self._run_db(_op)
 
     def _save_room_locked(self, room: dict[str, Any]) -> None:
         room["updated_at"] = _utc_iso()

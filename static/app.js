@@ -17,6 +17,7 @@
 
   // Home & navigation elements
   const dictBadge = document.getElementById("dictBadge");
+  const serverWakePill = document.getElementById("serverWakePill");
   const resumeBanner = document.getElementById("resumeBanner");
   const resumeBannerText = document.getElementById("resumeBannerText");
   const resumeSessionBtn = document.getElementById("resumeSessionBtn");
@@ -169,15 +170,71 @@
   let timerClockOffsetMs = 0;
   let timerIntervalId = null;
 
+  const DEFAULT_CLOUD_BACKEND = "https://scribbleplay.onrender.com";
+
+  function isLocalOrRenderHost(hostname) {
+    const h = String(hostname || "").toLowerCase();
+    if (!h || h === "localhost" || h === "127.0.0.1" || h === "::1" || h.endsWith(".local")) return true;
+    if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h)) return true;
+    if (h.endsWith(".onrender.com")) return true;
+    return false;
+  }
+
+  function resolveBackendOrigin() {
+    const params = new URLSearchParams(window.location.search);
+    const paramApi = (params.get("api") || "").trim().replace(/\/+$/, "");
+    if (/^https?:\/\/[^/]+$/i.test(paramApi)) return paramApi;
+    if (isLocalOrRenderHost(window.location.hostname)) {
+      return window.location.origin;
+    }
+    const metaApi = document.querySelector('meta[name="scribble-api-base"]')?.getAttribute("content") || "";
+    const cleaned = String(window.SCRIBBLE_API_BASE || metaApi || DEFAULT_CLOUD_BACKEND).trim().replace(/\/+$/, "");
+    return /^https?:\/\//i.test(cleaned) ? cleaned : DEFAULT_CLOUD_BACKEND;
+  }
+
+  const BACKEND_ORIGIN = resolveBackendOrigin();
+
   function buildApiUrl(path) {
     const cleanPath = path.startsWith("/") ? path : `/${path}`;
-    return `${window.location.origin}${cleanPath}`;
+    return `${BACKEND_ORIGIN}${cleanPath}`;
   }
 
   function buildWsUrl(path) {
     const cleanPath = path.startsWith("/") ? path : `/${path}`;
-    const proto = window.location.protocol === "https:" ? "wss" : "ws";
-    return `${proto}://${window.location.host}${cleanPath}`;
+    const wsOrigin = BACKEND_ORIGIN.replace(/^http:/i, "ws:").replace(/^https:/i, "wss:");
+    return `${wsOrigin}${cleanPath}`;
+  }
+
+  function setArenaPillState(state, text) {
+    if (!serverWakePill) return;
+    serverWakePill.classList.remove("waking", "ready", "offline");
+    serverWakePill.classList.add(state);
+    serverWakePill.textContent = text;
+  }
+
+  async function fetchWithWake(url, options = {}, onWaiting = null, maxWaitMs = 45000) {
+    const started = Date.now();
+    let attempt = 0;
+    while (true) {
+      attempt += 1;
+      try {
+        const res = await fetch(url, options);
+        if (res.status < 502 || res.status > 504 || Date.now() - started >= maxWaitMs) {
+          setArenaPillState("ready", "Arena Live");
+          return res;
+        }
+      } catch (err) {
+        if (Date.now() - started >= maxWaitMs) {
+          throw err;
+        }
+      }
+      setArenaPillState("waking", "Waking Arena…");
+      if (typeof onWaiting === "function") {
+        onWaiting(attempt);
+      }
+      const delayMs = Math.min(3500, 1500 + attempt * 500);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
   }
 
   // ---------- Helpers ----------
@@ -321,7 +378,7 @@
   async function openZoneFromHistory(zone) {
     if (!zone || !zone.code) return;
     try {
-      const res = await fetch(buildApiUrl("/api/rooms/join"), {
+      const res = await fetchWithWake(buildApiUrl("/api/rooms/join"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -329,7 +386,7 @@
           player_name: zone.playerName,
           player_token: zone.token,
         }),
-      });
+      }, () => showToast("Waking game arena… retrying automatically"));
       const data = await res.json();
       if (res.ok) {
         saveSession({
@@ -591,7 +648,7 @@
 
   async function rejoinSavedSession(saved) {
     try {
-      const res = await fetch(buildApiUrl("/api/rooms/join"), {
+      const res = await fetchWithWake(buildApiUrl("/api/rooms/join"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -599,7 +656,7 @@
           player_name: saved.name,
           player_token: saved.token,
         }),
-      });
+      }, () => showToast("Waking game arena… reconnecting"));
       const data = await res.json();
       if (!res.ok) {
         clearSession();
@@ -642,7 +699,7 @@
       return;
     }
     try {
-      const res = await fetch(buildApiUrl("/api/rooms"), {
+      const res = await fetchWithWake(buildApiUrl("/api/rooms"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -651,12 +708,13 @@
           min_word_length: minWordLength,
           turn_timer_seconds: turnTimerSeconds,
         }),
-      });
+      }, () => setError(createError, "Game arena is waking up — retrying automatically…"));
       const data = await res.json();
       if (!res.ok) {
         setError(createError, data.detail || "Failed to create room.");
         return;
       }
+      setError(createError, "");
       saveSession({
         code: data.code,
         playerId: data.player_id,
@@ -701,7 +759,7 @@
       ? existing.token
       : (recentMatch ? recentMatch.token : null);
     try {
-      const res = await fetch(buildApiUrl("/api/rooms/join"), {
+      const res = await fetchWithWake(buildApiUrl("/api/rooms/join"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -709,12 +767,13 @@
           player_name: name,
           player_token: tokenHint,
         }),
-      });
+      }, () => setError(joinError, "Game arena is waking up — retrying automatically…"));
       const data = await res.json();
       if (!res.ok) {
         setError(joinError, data.detail || "Unable to join room.");
         return;
       }
+      setError(joinError, "");
       saveSession({
         code: data.code,
         playerId: data.player_id,
@@ -1011,7 +1070,9 @@
 
   shareInviteBtn.addEventListener("click", async () => {
     if (!roomState) return;
-    const baseShare = configuredPublicUrl || window.location.origin;
+    const baseShare = configuredPublicUrl && !/onrender\.com/i.test(configuredPublicUrl)
+      ? configuredPublicUrl
+      : window.location.origin;
     const url = `${baseShare}/?room=${encodeURIComponent(roomState.code)}`;
     if (navigator.share) {
       try {
@@ -2204,26 +2265,37 @@
   };
 
   // ---------- Boot ----------
-  async function boot() {
-    initPresets(PRESET_DEFAULT);
-    initKeyboardRack();
-
+  async function syncConfigAndZonesInBackground() {
+    setArenaPillState("waking", "Connecting Arena…");
     try {
-      const res = await fetch(buildApiUrl("/api/config"));
+      const res = await fetchWithWake(buildApiUrl("/api/config"), {}, () => {
+        setArenaPillState("waking", "Waking Arena…");
+      }, 65000);
       const cfg = await res.json();
       if (cfg.presets) initPresets(cfg.presets);
       if (cfg.public_url) configuredPublicUrl = String(cfg.public_url).replace(/\/+$/, "");
       if (cfg.dictionary_size) {
         dictBadge.textContent = `${cfg.dictionary_size.toLocaleString()} English Words`;
       }
+      setArenaPillState("ready", "Arena Live");
+      await renderRecentZones(true);
     } catch (_) {
+      setArenaPillState("offline", "Arena Offline");
       dictBadge.textContent = "English Dictionary Ready";
     }
+  }
+
+  async function boot() {
+    initPresets(PRESET_DEFAULT);
+    initKeyboardRack();
 
     const guestProf = getOrCreateGuestProfile();
     if (!createPlayerName.value) createPlayerName.value = guestProf.name;
     if (!joinPlayerName.value) joinPlayerName.value = guestProf.name;
-    loadAndPruneRecentZones();
+
+    // Render cached Recent Zones immediately while backend warms up in background
+    renderRecentZones(false);
+    const configWarmPromise = syncConfigAndZonesInBackground();
 
     const params = new URLSearchParams(location.search);
     const inviteParam = (params.get("room") || "").trim().toUpperCase();
@@ -2231,6 +2303,7 @@
 
     if (inviteParam) {
       if (saved && saved.code === inviteParam) {
+        await configWarmPromise;
         await rejoinSavedSession(saved);
         return;
       }

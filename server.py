@@ -32,11 +32,11 @@ from config import (
     STATIC_DIR,
     TURN_TIMER_PRESETS,
 )
-from dictionary import WordDictionary
+from dictionary import WordDictionary, warm_wordnet
 from network_utils import generate_qr_svg, get_network_info
 from room_manager import RoomManager
 
-word_dict = WordDictionary.load_from_file()
+word_dict = WordDictionary.load_from_file(eager_wordnet=False)
 room_manager = RoomManager(dictionary=word_dict)
 
 # room_code -> {player_id: WebSocket}
@@ -60,15 +60,18 @@ async def _turn_timer_loop() -> None:
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
+    warm_task = asyncio.create_task(asyncio.to_thread(warm_wordnet))
     task = asyncio.create_task(_turn_timer_loop())
     try:
         yield
     finally:
         task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+        warm_task.cancel()
+        for bg in (task, warm_task):
+            try:
+                await bg
+            except asyncio.CancelledError:
+                pass
 
 
 app = FastAPI(title="ScribblePlay Multiplayer", version="1.1.0", lifespan=_lifespan)
@@ -137,7 +140,7 @@ async def _send_to_player(code: str, player_id: str, payload: dict[str, Any]) ->
 
 @app.get("/")
 async def index() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
+    return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/favicon.ico")
