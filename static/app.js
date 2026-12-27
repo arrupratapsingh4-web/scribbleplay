@@ -143,6 +143,7 @@
   let roomState = null;
   let ws = null;
   let wsReconnectTimer = null;
+  let wsHeartbeatTimer = null;
   let manualLeave = false;
 
   let selectedCell = null; // { row, col }
@@ -457,11 +458,22 @@
 
   function closeSocket() {
     clearTimeout(wsReconnectTimer);
+    clearInterval(wsHeartbeatTimer);
+    wsHeartbeatTimer = null;
     if (ws) {
       try { ws.close(); } catch (_) {}
       ws = null;
     }
   }
+
+  window.addEventListener("pagehide", () => {
+    manualLeave = true;
+    closeSocket();
+  });
+  window.addEventListener("beforeunload", () => {
+    manualLeave = true;
+    closeSocket();
+  });
 
   function escapeHtml(str) {
     return String(str || "")
@@ -726,6 +738,12 @@
     ws.onopen = () => {
       wsStatusPill.textContent = "Live Sync";
       wsStatusPill.style.borderColor = "rgba(52, 211, 153, 0.55)";
+      clearInterval(wsHeartbeatTimer);
+      wsHeartbeatTimer = setInterval(() => {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          try { ws.send(JSON.stringify({ action: "ping" })); } catch (_) {}
+        }
+      }, 25000);
     };
 
     ws.onmessage = (msg) => {
