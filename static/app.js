@@ -62,6 +62,8 @@
   const turnBannerText = document.getElementById("turnBannerText");
   const turnTimerPill = document.getElementById("turnTimerPill");
   const turnTimerText = document.getElementById("turnTimerText");
+  const turnTimerArc = document.getElementById("turnTimerArc");
+  const turnTimerBar = document.getElementById("turnTimerBar");
   const passTurnBtn = document.getElementById("passTurnBtn");
   const resetGameBtn = document.getElementById("resetGameBtn");
   const endGameBtn = document.getElementById("endGameBtn");
@@ -153,6 +155,7 @@
   let hoverCell = null; // { row, col }
   let hoveredClaimCells = new Set(); // "r,c" strings highlighted from Claimed Words list
   let lastAnimatedCell = null; // { row, col, until }
+  let claimedFlash = null; // { cells: Set<string>, until: number, color: string }
   let zoom = 1.0;
   let userZoomed = false;
   let lastBoardSize = 0;
@@ -799,6 +802,13 @@
       manualSelection = [];
       manualValidation = null;
       interactionMode = "place";
+      if (ev.claimed && Array.isArray(ev.claimed.cells)) {
+        claimedFlash = {
+          cells: new Set(ev.claimed.cells.map(([r, c]) => `${r},${c}`)),
+          until: performance.now() + 950,
+          color: ev.claimed.player_color || "#10b981",
+        };
+      }
       showToast(ev.message, false);
     } else if (ev.kind === "turn_timeout" && ev.message) {
       manualSelection = [];
@@ -822,6 +832,24 @@
   }
 
   // ---------- Render Lobby / Game / Finished ----------
+  function formatTimerClock(sec) {
+    const s = Math.max(0, Math.ceil(Number(sec || 0)));
+    const mins = Math.floor(s / 60);
+    const rem = s % 60;
+    return `${String(mins).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+  }
+
+  function updateTimerVisuals(pct) {
+    const clamped = Math.max(0, Math.min(1, Number(pct) || 0));
+    const circ = 94.248; // 2 * Math.PI * 15
+    if (turnTimerArc) {
+      turnTimerArc.style.strokeDashoffset = (circ * (1 - clamped)).toFixed(2);
+    }
+    if (turnTimerBar) {
+      turnTimerBar.style.width = `${(clamped * 100).toFixed(1)}%`;
+    }
+  }
+
   function renderTurnTimer() {
     if (!turnTimerPill || !turnTimerText) return;
     const t = roomState?.game?.turn_timer;
@@ -829,29 +857,36 @@
       turnTimerPill.classList.add("hidden");
       return;
     }
+    const dur = Math.max(1, Number(t.duration_seconds || 30));
     turnTimerPill.classList.remove("hidden", "paused", "warning", "critical");
     if (t.status === "paused_solo") {
-      const rem = Math.ceil(Number(t.remaining_seconds || t.duration_seconds || 0));
+      const rem = Math.ceil(Number(t.remaining_seconds ?? dur));
       turnTimerPill.classList.add("paused");
-      turnTimerText.textContent = `⏸ ${rem}s • Solo Paused`;
+      turnTimerText.textContent = `${formatTimerClock(rem)} • Solo Paused`;
+      updateTimerVisuals(rem / dur);
       return;
     }
     if (t.status === "paused_claim") {
       turnTimerPill.classList.add("paused");
-      turnTimerText.textContent = "⏸ Claiming Word";
+      turnTimerText.textContent = "Claiming • No Limit";
+      updateTimerVisuals(1);
       return;
     }
     if (t.status === "running" && t.deadline_utc) {
       const dlMs = Date.parse(t.deadline_utc);
       const serverNowMs = Date.now() + timerClockOffsetMs;
-      const remSec = Math.max(0, Math.ceil((dlMs - serverNowMs) / 1000));
+      const remMs = Math.max(0, dlMs - serverNowMs);
+      const remSec = Math.max(0, Math.ceil(remMs / 1000));
       if (remSec <= 5) turnTimerPill.classList.add("critical");
       else if (remSec <= 10) turnTimerPill.classList.add("warning");
-      turnTimerText.textContent = `⏱ ${remSec}s`;
+      turnTimerText.textContent = formatTimerClock(remSec);
+      updateTimerVisuals(remMs / (dur * 1000));
       return;
     }
+    const remFallback = Math.ceil(Number(t.remaining_seconds || 0));
     turnTimerPill.classList.add("paused");
-    turnTimerText.textContent = `⏱ ${Math.ceil(Number(t.remaining_seconds || 0))}s`;
+    turnTimerText.textContent = formatTimerClock(remFallback);
+    updateTimerVisuals(remFallback / dur);
   }
 
   function applyRoomSnapshot(room) {
@@ -937,7 +972,8 @@
 
       const statusTxt = document.createElement("span");
       statusTxt.style.fontSize = "12px";
-      statusTxt.style.color = p.connected ? "#6ee7b7" : "#94a3b8";
+      statusTxt.style.fontWeight = "700";
+      statusTxt.style.color = p.connected ? "#059669" : "#64748b";
       statusTxt.textContent = p.connected ? "Connected" : "Connecting...";
       right.appendChild(statusTxt);
 
@@ -1074,6 +1110,7 @@
     for (const p of sortedPlayers) {
       const row = document.createElement("div");
       row.className = "score-row" + (p.player_id === curId && room.status === "playing" ? " active-turn" : "");
+      row.style.setProperty("--player-color", p.color || "#2563eb");
 
       const left = document.createElement("div");
       left.className = "player-ident";
@@ -1121,6 +1158,7 @@
       for (const cw of [...claimed].reverse()) {
         const row = document.createElement("div");
         row.className = "claimed-item claimed-item-wrap";
+        row.style.setProperty("--player-color", cw.player_color || "#7c3aed");
         const posHtml = cw.part_of_speech
           ? `<span class="pos-badge">${escapeHtml(cw.part_of_speech)}</span>`
           : "";
@@ -1130,9 +1168,9 @@
           <div class="claimed-item-top">
             <span>
               <strong style="color:${escapeHtml(cw.player_color)}">${escapeHtml(cw.word)}</strong>${posHtml}
-              <span style="color:#94a3b8;font-size:11px;"> • ${escapeHtml(cw.player_name)} • ${escapeHtml(cw.direction_label)} (${escapeHtml(cw.coord_range)})</span>
+              <span style="color:#475569;font-size:11px;font-weight:600;"> • ${escapeHtml(cw.player_name)} • ${escapeHtml(cw.direction_label)} (${escapeHtml(cw.coord_range)})</span>
             </span>
-            <strong style="color:#34d399;font-family:var(--font-mono);">+${cw.score}</strong>
+            <strong style="color:#059669;font-family:var(--font-mono);">+${cw.score}</strong>
           </div>
           <div class="${defClass}">${escapeHtml(defText)}</div>
         `;
@@ -1224,10 +1262,10 @@
       btn.innerHTML = `
         <div>
           <div style="font-size:17px;font-weight:900;letter-spacing:0.06em;">${escapeHtml(cand.word)}${posBadge}</div>
-          <div style="font-size:11.5px;color:#94a3b8;">${escapeHtml(cand.direction_label)} • ${escapeHtml(cand.coord_range)} • ${cand.length} letters</div>
+          <div style="font-size:11.5px;color:#475569;font-weight:600;">${escapeHtml(cand.direction_label)} • ${escapeHtml(cand.coord_range)} • ${cand.length} letters</div>
           <div class="${defCls}">${escapeHtml(defTxt)}</div>
         </div>
-        <span style="font-family:var(--font-mono);font-size:15px;font-weight:800;color:#34d399;">+${cand.score} pts</span>
+        <span style="font-family:var(--font-mono);font-size:15px;font-weight:900;color:#059669;">+${cand.score} pts</span>
       `;
       btn.addEventListener("mouseenter", () => {
         hoveredClaimCells = new Set((cand.cells || []).map(([r, c]) => `${r},${c}`));
@@ -1271,7 +1309,7 @@
       row.className = "player-row";
       row.innerHTML = `
         <div class="player-ident">
-          <strong style="color:#94a3b8;">#${idx + 1}</strong>
+          <strong style="color:#475569;">#${idx + 1}</strong>
           <span class="swatch" style="background:${escapeHtml(p.color)}"></span>
           <strong>${escapeHtml(p.name)}</strong>
         </div>
@@ -1784,18 +1822,23 @@
     }
   });
 
+  function applyMobileTab(chosen) {
+    if (!mobileSidebarTabs) return;
+    mobileSidebarTabs.querySelectorAll(".mobile-tab").forEach((b) => b.classList.toggle("active", (b.dataset.tab || "all") === chosen));
+    document.querySelectorAll(".sidebar .panel").forEach((panel) => {
+      const name = panel.dataset.panel || "";
+      const show = chosen === "all" || chosen === name;
+      panel.classList.toggle("mobile-hidden", !show);
+    });
+  }
+
   if (mobileSidebarTabs) {
     mobileSidebarTabs.querySelectorAll(".mobile-tab").forEach((tabBtn) => {
       tabBtn.addEventListener("click", () => {
-        const chosen = tabBtn.dataset.tab || "all";
-        mobileSidebarTabs.querySelectorAll(".mobile-tab").forEach((b) => b.classList.toggle("active", b === tabBtn));
-        document.querySelectorAll(".sidebar .panel").forEach((panel) => {
-          const name = panel.dataset.panel || "";
-          const show = chosen === "all" || chosen === name || (chosen === "scores" && name === "rules");
-          panel.classList.toggle("mobile-hidden", !show);
-        });
+        applyMobileTab(tabBtn.dataset.tab || "scores");
       });
     });
+    applyMobileTab("scores");
   }
 
   boardViewport.addEventListener("wheel", (e) => {
@@ -1917,23 +1960,23 @@
     }
     const manualSet = new Set(manualSelection.map((p) => `${p.row},${p.col}`));
 
-    // Header backgrounds
-    ctx.fillStyle = "#10141f";
+    // Header backgrounds (crisp airy daylight slate)
+    ctx.fillStyle = "#eef2fb";
     ctx.fillRect(0, 0, totalW, headerH);
     ctx.fillRect(0, 0, headerW, totalH);
 
-    ctx.font = `700 ${Math.max(9, Math.min(12, Math.floor(cellPx * 0.34)))}px JetBrains Mono, Consolas, monospace`;
+    ctx.font = `800 ${Math.max(9, Math.min(12, Math.floor(cellPx * 0.34)))}px JetBrains Mono, Consolas, monospace`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
 
     for (let c = 0; c < size; c++) {
       const hotCol = (hoverCell && hoverCell.col === c) || (selectedCell && selectedCell.col === c);
-      ctx.fillStyle = hotCol ? "#38bdf8" : "#64748b";
+      ctx.fillStyle = hotCol ? "#2563eb" : "#64748b";
       ctx.fillText(colLabel(c), headerW + c * cellPx + cellPx / 2, headerH / 2);
     }
     for (let r = 0; r < size; r++) {
       const hotRow = (hoverCell && hoverCell.row === r) || (selectedCell && selectedCell.row === r);
-      ctx.fillStyle = hotRow ? "#38bdf8" : "#64748b";
+      ctx.fillStyle = hotRow ? "#2563eb" : "#64748b";
       ctx.fillText(String(r + 1), headerW / 2, headerH + r * cellPx + cellPx / 2);
     }
 
@@ -1941,8 +1984,9 @@
     const myIdx = session ? (g.players_index?.[session.playerId] ?? -1) : -1;
     const now = performance.now();
     const animating = lastAnimatedCell && now < lastAnimatedCell.until;
+    const celebrating = claimedFlash && now < claimedFlash.until;
     const letterFontPx = Math.max(10, Math.floor(cellPx * 0.50));
-    ctx.font = `800 ${letterFontPx}px Inter, Segoe UI, sans-serif`;
+    ctx.font = `900 ${letterFontPx}px Inter, Segoe UI, sans-serif`;
 
     for (let r = 0; r < size; r++) {
       const rowStr = g.board[r] || "";
@@ -1956,28 +2000,30 @@
         const key = `${r},${c}`;
         const isEmpty = ch === ".";
         const isMine = !isEmpty && ownerIdx === myIdx;
-        const ownerColor = (!isEmpty && players[ownerIdx]?.color) || "#8b5cf6";
+        const ownerColor = (!isEmpty && players[ownerIdx]?.color) || "#7c3aed";
         const isClaimed = claimedCells.has(key);
         const isHoveredClaim = hoveredClaimCells.has(key);
         const isPendingCand = pendingCells.has(key);
         const isManualSel = manualSet.has(key);
+        const isFlashClaim = celebrating && claimedFlash.cells.has(key);
         const isSelected = selectedCell && selectedCell.row === r && selectedCell.col === c;
         const isHovered = hoverCell && hoverCell.row === r && hoverCell.col === c;
         const isCrosshair = hoverCell && !isHovered && (hoverCell.row === r || hoverCell.col === c);
 
-        // Cell slot background
+        // Cell slot background with subtle alternating checkerboard
         if (isEmpty) {
+          const altBg = (r + c) % 2 === 0 ? "#ffffff" : "#f3f7ff";
           ctx.fillStyle = isManualSel
-            ? "rgba(244, 63, 94, 0.22)"
+            ? "rgba(225, 29, 72, 0.14)"
             : (isSelected
-              ? "rgba(56, 189, 248, 0.18)"
+              ? "rgba(37, 99, 235, 0.16)"
               : (isHovered
-                ? "rgba(56, 189, 248, 0.12)"
-                : (isCrosshair ? "rgba(56, 189, 248, 0.035)" : "#121622")));
+                ? "rgba(8, 145, 178, 0.14)"
+                : (isCrosshair ? "rgba(37, 99, 235, 0.05)" : altBg)));
           ctx.fillRect(x + 1, y + 1, cellPx - 2, cellPx - 2);
         } else {
-          // Sculpted dark tile base with subtle player-color tint & specular bevel
-          ctx.fillStyle = "#0b0e16";
+          // Sculpted bright 3D tile with player-color tint & bottom bevel
+          ctx.fillStyle = "#e2e8f0";
           ctx.fillRect(x + 1, y + 1, cellPx - 2, cellPx - 2);
 
           const pad = cellPx >= 24 ? 2 : 1;
@@ -1986,112 +2032,142 @@
           const tw = cellPx - pad * 2;
           const th = cellPx - pad * 2;
 
-          ctx.fillStyle = isClaimed ? "#211c37" : (isMine ? "#1b283f" : "#1a1f2e");
+          ctx.fillStyle = "#ffffff";
           ctx.fillRect(tx, ty, tw, th);
 
-          // Top specular sheen
-          ctx.fillStyle = isClaimed ? "rgba(167, 139, 250, 0.16)" : "rgba(255, 255, 255, 0.09)";
-          ctx.fillRect(tx, ty, tw, Math.max(1, Math.round(th * 0.14)));
+          // Colourful owner wash
+          ctx.fillStyle = hexToRgba(ownerColor, 0.12);
+          ctx.fillRect(tx, ty, tw, th);
 
-          // Owner color wash (muted when coordinate is already claimed/locked)
-          if (!isClaimed) {
-            ctx.fillStyle = isMine ? "rgba(56, 189, 248, 0.14)" : hexToRgba(ownerColor, 0.14);
-            ctx.fillRect(tx, ty, tw, th);
+          // Bottom tactile bevel edge
+          if (cellPx >= 18) {
+            ctx.fillStyle = hexToRgba(ownerColor, 0.34);
+            ctx.fillRect(tx, ty + th - 2.5, tw, 2.5);
           }
         }
 
-        // Distinct claimed-coordinate lock overlay
-        if (isClaimed) {
-          ctx.fillStyle = isHoveredClaim ? "rgba(139, 92, 246, 0.34)" : "rgba(139, 92, 246, 0.14)";
+        // Subtle violet shimmer if previously part of any claimed word
+        if (isClaimed && !isManualSel) {
+          ctx.fillStyle = isHoveredClaim ? "rgba(124, 58, 237, 0.24)" : "rgba(124, 58, 237, 0.08)";
           ctx.fillRect(x + 1, y + 1, cellPx - 2, cellPx - 2);
         }
 
         // Pending newly completed word pulse
         if (isPendingCand) {
-          ctx.fillStyle = isHoveredClaim ? "rgba(245, 158, 11, 0.30)" : "rgba(245, 158, 11, 0.14)";
+          ctx.fillStyle = isHoveredClaim ? "rgba(245, 158, 11, 0.34)" : "rgba(245, 158, 11, 0.18)";
           ctx.fillRect(x + 1, y + 1, cellPx - 2, cellPx - 2);
         }
 
-        // Manual word selection highlight (letters from claimed words remain selectable for new words)
+        // Celebratory pulse right after a word is claimed
+        if (isFlashClaim) {
+          const fProg = Math.max(0, (claimedFlash.until - now) / 950);
+          ctx.fillStyle = `rgba(16, 185, 129, ${(0.35 * fProg).toFixed(3)})`;
+          ctx.fillRect(x + 1, y + 1, cellPx - 2, cellPx - 2);
+        }
+
+        // Manual word selection vibrant gradient highlight
         if (isManualSel) {
+          const grad = ctx.createLinearGradient(x, y, x + cellPx, y + cellPx);
           if (manualValidation) {
-            ctx.fillStyle = manualValidation.ok ? "rgba(16, 185, 129, 0.28)" : "rgba(244, 63, 94, 0.24)";
+            if (manualValidation.ok) {
+              grad.addColorStop(0, "rgba(16, 185, 129, 0.32)");
+              grad.addColorStop(1, "rgba(6, 182, 212, 0.28)");
+            } else {
+              grad.addColorStop(0, "rgba(225, 29, 72, 0.26)");
+              grad.addColorStop(1, "rgba(249, 115, 22, 0.22)");
+            }
           } else {
-            ctx.fillStyle = "rgba(245, 158, 11, 0.24)";
+            grad.addColorStop(0, "rgba(37, 99, 235, 0.24)");
+            grad.addColorStop(1, "rgba(124, 58, 237, 0.24)");
           }
+          ctx.fillStyle = grad;
           ctx.fillRect(x + 1, y + 1, cellPx - 2, cellPx - 2);
         }
 
         // Cell frame border
         if (isManualSel) {
-          ctx.strokeStyle = manualValidation ? (manualValidation.ok ? "#10b981" : "#f43f5e") : "#f59e0b";
-          ctx.lineWidth = 2.4;
+          ctx.strokeStyle = manualValidation ? (manualValidation.ok ? "#059669" : "#e11d48") : "#7c3aed";
+          ctx.lineWidth = 2.5;
         } else if (isSelected) {
-          ctx.strokeStyle = "#38bdf8";
-          ctx.lineWidth = 2.2;
+          ctx.strokeStyle = "#2563eb";
+          ctx.lineWidth = 2.4;
         } else if (isHoveredClaim || isPendingCand) {
-          ctx.strokeStyle = isPendingCand ? "#f59e0b" : "#a78bfa";
-          ctx.lineWidth = 1.6;
-        } else if (isClaimed) {
-          ctx.strokeStyle = "rgba(167, 139, 250, 0.72)";
-          ctx.lineWidth = 1.35;
+          ctx.strokeStyle = isPendingCand ? "#f97316" : "#7c3aed";
+          ctx.lineWidth = 1.8;
         } else if (!isEmpty) {
-          ctx.strokeStyle = isMine ? "rgba(56, 189, 248, 0.72)" : hexToRgba(ownerColor, 0.65);
+          ctx.strokeStyle = hexToRgba(ownerColor, 0.55);
           ctx.lineWidth = 1.3;
         } else if (isHovered) {
-          ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
-          ctx.lineWidth = 1.25;
+          ctx.strokeStyle = "rgba(8, 145, 178, 0.65)";
+          ctx.lineWidth = 1.35;
         } else {
-          ctx.strokeStyle = "rgba(255, 255, 255, 0.065)";
+          ctx.strokeStyle = "#dce5f4";
           ctx.lineWidth = 1;
         }
         ctx.strokeRect(x + 1, y + 1, cellPx - 2, cellPx - 2);
 
-        // Placed letter text + owner/claimed indicator + entrance pop
+        // Placed letter text + player colour dot + entrance pop animation
         if (!isEmpty) {
           const isPop = animating && lastAnimatedCell.row === r && lastAnimatedCell.col === c;
           const prog = isPop ? Math.max(0, (lastAnimatedCell.until - now) / 550) : 0;
 
-          ctx.fillStyle = isClaimed ? "#e9d5ff" : "#f8fafc";
+          ctx.fillStyle = "#0f172a";
           ctx.fillText(ch, x + cellPx / 2, y + cellPx / 2 + 0.5);
 
           if (cellPx >= 18) {
             if (isClaimed) {
-              // Subtle top-left violet diamond badge indicating coordinate is claimed/locked
               const bx = x + 5.5;
               const by = y + 5.5;
-              ctx.fillStyle = "#a78bfa";
+              ctx.fillStyle = "#7c3aed";
               ctx.beginPath();
-              ctx.moveTo(bx, by - 2.6);
-              ctx.lineTo(bx + 2.6, by);
-              ctx.lineTo(bx, by + 2.6);
-              ctx.lineTo(bx - 2.6, by);
+              ctx.moveTo(bx, by - 2.4);
+              ctx.lineTo(bx + 2.4, by);
+              ctx.lineTo(bx, by + 2.4);
+              ctx.lineTo(bx - 2.4, by);
               ctx.closePath();
               ctx.fill();
             }
-            ctx.fillStyle = isMine ? "#38bdf8" : ownerColor;
+            ctx.fillStyle = ownerColor;
             ctx.beginPath();
-            ctx.arc(x + cellPx - 5, y + 5, Math.max(1.8, cellPx * 0.058), 0, Math.PI * 2);
+            ctx.arc(x + cellPx - 5, y + 5, Math.max(2.0, cellPx * 0.064), 0, Math.PI * 2);
             ctx.fill();
           }
 
           if (isPop) {
-            ctx.strokeStyle = `rgba(56, 189, 248, ${Math.min(1, prog)})`;
-            ctx.lineWidth = 2.6;
+            ctx.strokeStyle = hexToRgba(ownerColor, Math.min(1, prog));
+            ctx.lineWidth = 3.0;
             ctx.strokeRect(x + 2, y + 2, cellPx - 4, cellPx - 4);
           }
         }
       }
     }
 
-    // Visual sequence connector line during Select Word mode
+    // Visual gradient sequence connector line during Select Word mode
     if (interactionMode === "select_word" && manualSelection.length >= 2) {
       ctx.save();
-      ctx.strokeStyle = manualValidation
-        ? (manualValidation.ok ? "rgba(16, 185, 129, 0.72)" : "rgba(244, 63, 94, 0.72)")
-        : "rgba(245, 158, 11, 0.72)";
-      ctx.lineWidth = 2.2;
-      ctx.setLineDash([4, 3]);
+      const firstPt = manualSelection[0];
+      const lastPt = manualSelection[manualSelection.length - 1];
+      const lineGrad = ctx.createLinearGradient(
+        headerW + firstPt.col * cellPx,
+        headerH + firstPt.row * cellPx,
+        headerW + lastPt.col * cellPx,
+        headerH + lastPt.row * cellPx
+      );
+      if (manualValidation) {
+        if (manualValidation.ok) {
+          lineGrad.addColorStop(0, "rgba(16, 185, 129, 0.85)");
+          lineGrad.addColorStop(1, "rgba(6, 182, 212, 0.85)");
+        } else {
+          lineGrad.addColorStop(0, "rgba(225, 29, 72, 0.85)");
+          lineGrad.addColorStop(1, "rgba(249, 115, 22, 0.85)");
+        }
+      } else {
+        lineGrad.addColorStop(0, "rgba(37, 99, 235, 0.8)");
+        lineGrad.addColorStop(1, "rgba(124, 58, 237, 0.8)");
+      }
+      ctx.strokeStyle = lineGrad;
+      ctx.lineWidth = 2.6;
+      ctx.setLineDash([5, 3]);
       ctx.beginPath();
       manualSelection.forEach((p, idx) => {
         const cx = headerW + p.col * cellPx + cellPx / 2;
@@ -2103,7 +2179,7 @@
       ctx.restore();
     }
 
-    if (animating) {
+    if (animating || celebrating) {
       requestDraw();
     }
   }

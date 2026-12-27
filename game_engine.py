@@ -29,14 +29,14 @@ from dictionary import WordDictionary
 _SINGLE_LETTER_RE = re.compile(r"^[A-Z]$")
 
 PLAYER_COLORS = [
-    "#38bdf8",  # Sky cyan
-    "#a78bfa",  # Electric violet
-    "#34d399",  # Emerald
-    "#fbbf24",  # Amber gold
-    "#fb7185",  # Coral rose
-    "#60a5fa",  # Cobalt blue
-    "#f472b6",  # Neon pink
-    "#2dd4bf",  # Teal
+    "#2563eb",  # Royal Blue
+    "#7c3aed",  # Electric Purple
+    "#059669",  # Emerald Green
+    "#ea580c",  # Vibrant Orange
+    "#e11d48",  # Coral Rose
+    "#0891b2",  # Rich Cyan
+    "#d97706",  # Warm Amber
+    "#db2777",  # Berry Pink
 ]
 
 
