@@ -410,10 +410,10 @@ def find_newly_completed_words(
     """Detect all valid contiguous word fragments newly completed by placing a letter at (row, col).
 
     Only checks Horizontal (Left -> Right, +X) and Vertical (Top -> Bottom, -Y) fragments that
-    actually include (row, col) and use zero coordinates already claimed by another word.
+    actually include (row, col) and have not already had that exact word instance claimed.
+    Letters inside previously claimed words remain reusable for forming new overlapping words.
     """
     claimed = set(claimed_signatures)
-    owned = set(claimed_coords or ())
     candidates: list[dict[str, Any]] = []
     seen_sigs: set[str] = set()
 
@@ -430,8 +430,6 @@ def find_newly_completed_words(
                 min_length=min_word_length,
                 allow_proper_nouns=allow_proper_nouns,
             ):
-                continue
-            if any((row, cc) in owned for cc in range(start_c, end_c + 1)):
                 continue
             sig = f"H:{row}:{start_c}:{end_c}:{word}"
             if sig in claimed or sig in seen_sigs:
@@ -465,8 +463,6 @@ def find_newly_completed_words(
                 min_length=min_word_length,
                 allow_proper_nouns=allow_proper_nouns,
             ):
-                continue
-            if any((rr, col) in owned for rr in range(start_r, end_r + 1)):
                 continue
             sig = f"V:{col}:{start_r}:{end_r}:{word}"
             if sig in claimed or sig in seen_sigs:
@@ -646,7 +642,6 @@ def place_letter(
         claimed_signatures=game["claimed_signatures"],
         min_word_length=min_len,
         max_word_length=max_len,
-        claimed_coords=_get_claimed_coords_set(game),
         allow_proper_nouns=allow_proper,
     )
 
@@ -712,12 +707,13 @@ def claim_word(
     if chosen is None:
         return False, "Selected word is not an eligible newly completed word for this turn.", {}
 
-    if instance_id in game["claimed_signatures"]:
-        return False, "These letters have already been used in a claimed word.", {}
-
-    owned = _get_claimed_coords_set(game)
-    if any((int(pt[0]), int(pt[1])) in owned for pt in chosen.get("cells", [])):
-        return False, "These letters have already been used in a claimed word.", {}
+    sig_parts = instance_id.split(":", 4)
+    cell_seq_key = ":".join(sig_parts[:4]) if len(sig_parts) >= 4 else ""
+    if (
+        instance_id in game["claimed_signatures"]
+        or (cell_seq_key and cell_seq_key in game.get("claimed_cell_sequences", []))
+    ):
+        return False, "This word instance has already been claimed.", {}
 
     # Server computes score strictly from word length
     turn_num = int(game.get("turn_number", 1))
@@ -728,10 +724,7 @@ def claim_word(
 
     points = len(chosen["word"]) * int((game.get("rules") or {}).get("points_per_letter", 1))
     game["claimed_signatures"].append(instance_id)
-    _record_claimed_coords(game, chosen["cells"])
-    sig_parts = instance_id.split(":", 4)
-    if len(sig_parts) >= 4:
-        cell_seq_key = ":".join(sig_parts[:4])
+    if cell_seq_key:
         seqs = game.setdefault("claimed_cell_sequences", [])
         if cell_seq_key not in seqs:
             seqs.append(cell_seq_key)
@@ -912,20 +905,17 @@ def validate_manual_selection(
             "cells": normalized_cells,
         }
 
-    # 5. Coordinate ownership & duplicate sequence check (no coordinate may be reused across claims)
-    owned = _get_claimed_coords_set(game)
-    overlapping = [[r, c] for r, c in normalized_cells if (r, c) in owned]
+    # 5. Word-instance duplicate check (exact same word at exact same span cannot be claimed twice,
+    #    while overlapping spans/letters and same spellings elsewhere remain independently claimable)
     if (
-        overlapping
-        or sig in game.get("claimed_signatures", [])
+        sig in game.get("claimed_signatures", [])
         or cell_seq_key in game.get("claimed_cell_sequences", [])
     ):
-        return False, "These letters have already been used in a claimed word.", {
-            "reason": "already_claimed_coordinates",
+        return False, "This word instance has already been claimed.", {
+            "reason": "already_claimed_instance",
             "word": word,
             "instance_id": sig,
             "cells": normalized_cells,
-            "claimed_cells": overlapping,
         }
 
     info = dictionary.lookup_info(word)
@@ -965,7 +955,6 @@ def claim_manual_word(
     turn_num = int(game.get("turn_number", 1))
     game.setdefault("claimed_turn_numbers", []).append(turn_num)
     game["claimed_signatures"].append(res["instance_id"])
-    _record_claimed_coords(game, res["cells"])
     seqs = game.setdefault("claimed_cell_sequences", [])
     if res["cell_seq_key"] not in seqs:
         seqs.append(res["cell_seq_key"])

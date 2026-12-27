@@ -584,24 +584,24 @@
 
         <!-- SECTION E: SCORING -->
         <section class="manual-section hidden" data-step="4">
-          <h3>Scoring &amp; Coordinate Ownership</h3>
+          <h3>Scoring &amp; Word Instances</h3>
           <ul class="manual-list">
-            <li><strong>1 Letter = 1 Point:</strong> Every letter in a claimed word scores <strong>+1 point</strong> (e.g. a 3-letter word gives +3 pts; a 5-letter word gives +5 pts).</li>
+            <li><strong>1 Letter = 1 Point:</strong> Every letter in a claimed word scores <strong>+1 point</strong> (e.g. a 3-letter word gives +3 pts; a 4-letter word gives +4 pts).</li>
             <li><strong>Maximum 1 word claimed per turn:</strong> When placing one letter completes multiple words at the same time (or when manually claiming), you may claim <strong>at most one word</strong> on that turn—choose the highest-scoring one!</li>
-            <li><strong>Claimed coordinates lock permanently:</strong> Once a word is claimed, every square inside that word is marked as claimed and cannot be reused by any overlapping or embedded word—while the same word spelling can still be claimed at completely unused coordinates elsewhere on the board.</li>
+            <li><strong>Letters stay reusable across words:</strong> Claiming a word marks only that exact word instance as claimed so it cannot be scored twice. Its letters remain available to form new overlapping words, and the same word spelling at different coordinates can be claimed separately.</li>
           </ul>
           <div class="manual-mini-card neutral">
-            <div class="example-label">Coordinate Ownership Example: D2 → H2 vs A5 → C5</div>
+            <div class="example-label">Overlapping Words Example: H3–H7 (A-T-E-N-T)</div>
             <div class="mini-board wide-row" style="--cols:6">
-              <span class="mb-h"></span><span class="mb-h">D2</span><span class="mb-h">E2</span><span class="mb-h">F2</span><span class="mb-h">G2</span><span class="mb-h">H2</span>
-              <span class="mb-h">CLAIMED</span><span class="mb-cell valid">E</span><span class="mb-cell valid">A</span><span class="mb-cell valid">T</span><span class="mb-cell valid">E</span><span class="mb-cell valid">N</span>
+              <span class="mb-h"></span><span class="mb-h">H3</span><span class="mb-h">H4</span><span class="mb-h">H5</span><span class="mb-h">H6</span><span class="mb-h">H7</span>
+              <span class="mb-h">GRID</span><span class="mb-cell valid">A</span><span class="mb-cell valid">T</span><span class="mb-cell valid">E</span><span class="mb-cell valid">N</span><span class="mb-cell valid">T</span>
             </div>
             <div class="scoring-breakdown">
-              <span class="score-chip best"><strong>EATEN</strong> (D2→H2) = +5 pts (Claimed)</span>
-              <span class="score-chip"><strong>TEN</strong> (F2→H2) = Blocked (overlap)</span>
-              <span class="score-chip best"><strong>TEN</strong> (A5→C5) = +3 pts (Unused cells ✓)</span>
+              <span class="score-chip best"><strong>ATE</strong> (H3→H5) = +3 pts ✓</span>
+              <span class="score-chip best"><strong>TEN</strong> (H4→H6) = +3 pts ✓</span>
+              <span class="score-chip best"><strong>TENT</strong> (H4→H7) = +4 pts ✓</span>
             </div>
-            <p>Claiming <strong>EATEN</strong> at D2–H2 permanently locks those 5 cells, discarding <strong>TEN</strong> at F2–H2, while <strong>TEN</strong> formed at separate unused cells remains claimable.</p>
+            <p>Each distinct word instance (<strong>ATE</strong>, <strong>TEN</strong>, <strong>TENT</strong>) can be claimed once independently; only claiming the exact same instance twice is blocked.</p>
           </div>
         </section>
 

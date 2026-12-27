@@ -1457,8 +1457,10 @@
         ? `Selected (${manualSelection.length}): ${previewLetters}  [${coordList}]`
         : "Click occupied letters on the board to select a word (click again to deselect).";
 
-      const claimedSet = getClaimedCellSet();
-      const hasClaimedOverlap = manualSelection.some((p) => claimedSet.has(`${p.row},${p.col}`));
+      const exactSeqKey = manualSelection.map((p) => `${p.row},${p.col}`).join("|");
+      const isExactClaimedInstance = manualSelection.length >= 2 && (roomState?.game?.claimed_words || []).some(
+        (cw) => Array.isArray(cw.cells) && cw.cells.map(([r, c]) => `${r},${c}`).join("|") === exactSeqKey
+      );
       const clientDirError = getClientDirectionError(manualSelection);
 
       // Update floating word preview HUD over board stage
@@ -1470,9 +1472,8 @@
         } else {
           for (const p of manualSelection) {
             const ch = roomState?.game?.board?.[p.row]?.[p.col] || ".";
-            const isLocked = claimedSet.has(`${p.row},${p.col}`);
             const chip = document.createElement("span");
-            chip.className = "hud-mini-tile" + (ch === "." ? " empty" : (isLocked ? " claimed" : ""));
+            chip.className = "hud-mini-tile" + (ch === "." ? " empty" : "");
             chip.textContent = ch === "." ? "□" : ch;
             hudTilePreview.appendChild(chip);
           }
@@ -1482,16 +1483,16 @@
           hudStatusText.textContent = manualValidation.ok
             ? `${manualValidation.word} • +${manualValidation.score} pts (${manualValidation.direction_label})`
             : (manualValidation.message || "Invalid selection.");
-        } else if (hasClaimedOverlap) {
+        } else if (isExactClaimedInstance) {
           floatingWordHud.classList.add("invalid");
-          hudStatusText.textContent = "These letters have already been used in a claimed word.";
+          hudStatusText.textContent = "This word instance has already been claimed.";
         } else if (clientDirError) {
           floatingWordHud.classList.add("invalid");
           hudStatusText.textContent = clientDirError;
         } else {
           hudStatusText.textContent = manualSelection.length
             ? "Click Validate Word below to check dictionary & score."
-            : "Tap unclaimed occupied letters Left → Right or Top → Bottom.";
+            : "Tap occupied letters Left → Right or Top → Bottom (letters can overlap claimed words).";
         }
       }
 
@@ -1512,10 +1513,10 @@
           claimManualBtn.classList.add("hidden");
           claimManualBtn.disabled = true;
         }
-      } else if (hasClaimedOverlap) {
+      } else if (isExactClaimedInstance) {
         manualFeedback.classList.remove("hidden", "valid", "invalid");
         manualFeedback.classList.add("invalid");
-        manualFeedback.textContent = "These letters have already been used in a claimed word.";
+        manualFeedback.textContent = "This word instance has already been claimed.";
         claimManualBtn.classList.add("hidden");
         claimManualBtn.disabled = true;
       } else if (clientDirError) {
@@ -2011,11 +2012,9 @@
           ctx.fillRect(x + 1, y + 1, cellPx - 2, cellPx - 2);
         }
 
-        // Manual word selection highlight (red immediately if touching already-claimed coordinate)
+        // Manual word selection highlight (letters from claimed words remain selectable for new words)
         if (isManualSel) {
-          if (isClaimed) {
-            ctx.fillStyle = "rgba(244, 63, 94, 0.32)";
-          } else if (manualValidation) {
+          if (manualValidation) {
             ctx.fillStyle = manualValidation.ok ? "rgba(16, 185, 129, 0.28)" : "rgba(244, 63, 94, 0.24)";
           } else {
             ctx.fillStyle = "rgba(245, 158, 11, 0.24)";
@@ -2025,7 +2024,7 @@
 
         // Cell frame border
         if (isManualSel) {
-          ctx.strokeStyle = isClaimed ? "#f43f5e" : (manualValidation ? (manualValidation.ok ? "#10b981" : "#f43f5e") : "#f59e0b");
+          ctx.strokeStyle = manualValidation ? (manualValidation.ok ? "#10b981" : "#f43f5e") : "#f59e0b";
           ctx.lineWidth = 2.4;
         } else if (isSelected) {
           ctx.strokeStyle = "#38bdf8";
